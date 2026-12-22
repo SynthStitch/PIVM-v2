@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Always-on dim blue status LED (RGB LED blue = GPIO20, pin 38) via software PWM on /dev/gpiomem.
+Red (GPIO12) instead while the study deck is listening (/run/pivm-listen exists).
+ponytail: ~1% CPU at 200 Hz; a bigger series resistor + plain `pinctrl set 20 op dh` would make this unneeded."""
+import mmap, os, struct, subprocess, time
+
+PIN, BRIGHT, HZ = 20, 0.15, 200          # BRIGHT 0..1, same level as iotest
+subprocess.run(['pinctrl', 'set', '12,16,20', 'op', 'dl'])   # R, G off; B starts off
+m = mmap.mmap(os.open('/dev/gpiomem', os.O_RDWR | os.O_SYNC), 4096)
+on, off = BRIGHT / HZ, (1 - BRIGHT) / HZ
+while True:
+    bit = 1 << (12 if os.path.exists('/run/pivm-listen') else PIN)   # checked once a second
+    for _ in range(HZ):
+        struct.pack_into('<I', m, 0x1C, bit); time.sleep(on)     # GPSET0
+        struct.pack_into('<I', m, 0x28, bit); time.sleep(off)    # GPCLR0

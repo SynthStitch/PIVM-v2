@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<!-- StudySender window (Edge app mode). Same frosted-glass-over-the-lake style as the Pi's study.html: keep :root,
+     .raised/.inset and the fx script in sync with pi/study.html. assets/: lake.mp4 + lake_poster.jpg + fonts. SESSION = live capture/transcript/notes, LIBRARY = vault file manager + page editor.
+     Reads: GET /state, /api/tree. Changes: POST /api/<action> with header X-PIVM: 1 (study_sender.py act()). -->
+<html><head><meta charset="utf-8"><title>PIVM Study</title>
+<link rel="icon" href="/assets/icon.png">
+<style>
+/* Chrome Void glass (~/Documents/cybersigil-desktop/DESIGN.md): the lake video moves behind frosted panels; the UI stays still.
+   2px corners, 1px hairlines, no shadows, Krypton (the DMS font) for all type, frost blue as the one accent (a fill
+   behind black text). Panel opacity is measured, not guessed: 65% white keeps #3A3F47 at >= 4.5:1 over the darkest blurred
+   frame; without blur (html.flat) panels go to 75%. Dark (the theme button / night on the Pi) = 75% black glass + silver text. */
+@font-face { font-family:"Krypton"; src:url(/assets/fonts/krypton-Regular.woff2) format("woff2"); font-weight:400; }
+@font-face { font-family:"Krypton"; src:url(/assets/fonts/krypton-SemiBold.woff2) format("woff2"); font-weight:600 700; }
+:root { --glass:rgba(255,255,255,.65); --field:rgba(255,255,255,.76); --field-hi:rgba(255,255,255,.88); --blur:14px;
+  --line:rgba(0,0,0,.25); --line-hi:rgba(0,0,0,.6); --ink:#0A0C10; --mute:#3A3F47; --rule:rgba(10,12,16,.16); --dot:rgba(10,12,16,.13);
+  --accent:#9FBBD0; --on-accent:#0A0C10; --steel:#2A3440; --bar:#2A3440; --tipbg:#0A0C10; --tipfg:#eceef2; }
+html.dark { --glass:rgba(6,6,7,.75); --field:rgba(20,21,24,.8); --field-hi:rgba(37,39,43,.86);
+  --line:rgba(255,255,255,.22); --line-hi:rgba(255,255,255,.55); --ink:#eceef2; --mute:#b1b4ba; --rule:rgba(255,255,255,.13); --dot:rgba(255,255,255,.12);
+  --bar:#c4c6cb; --tipbg:#eceef2; --tipfg:#0A0C10; }
+html.flat { --blur:0px; --glass:rgba(255,255,255,.75); --field:rgba(255,255,255,.84); }
+html.flat.dark { --glass:rgba(6,6,7,.85); --field:rgba(20,21,24,.88); }
+* { box-sizing:border-box; margin:0; padding:0; }
+html, body { height:100%; overflow:hidden; color:var(--ink); font-family:"Krypton","Monaspace Krypton","DejaVu Sans Mono",monospace; font-size:13px; }
+html { background:#2c4a55 url(/assets/lake_poster.jpg) center / cover no-repeat fixed; }
+body { display:flex; flex-direction:column; padding:0 22px 22px 16px; }
+#lake { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; z-index:-1; pointer-events:none; }
+html.still #lake { display:none; }
+h2 { font-weight:600; font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; display:flex; align-items:center; gap:8px; }
+h2::after { content:""; flex:1; border-top:1px solid var(--rule); }
+.sub { font-size:10.5px; color:var(--mute); font-weight:normal; letter-spacing:.02em; text-transform:none; }
+.raised { position:relative; background:var(--glass); border:1px solid var(--line); border-radius:2px;
+  -webkit-backdrop-filter:blur(var(--blur)); backdrop-filter:blur(var(--blur)); }
+.inset { border:1px solid var(--line); border-radius:2px; background:var(--field); }
+.inset:hover, .inset:focus { background:var(--field-hi); border-color:var(--line-hi); }
+header, main { isolation:isolate; }
+header { height:50px; margin-top:8px; flex:none; display:flex; align-items:center; gap:18px; padding:0 12px 0 14px;
+  background:var(--glass); border:1px solid var(--line); border-radius:2px; -webkit-backdrop-filter:blur(var(--blur)); backdrop-filter:blur(var(--blur)); }
+.title { font-weight:600; font-size:19px; letter-spacing:.24em; line-height:1; white-space:nowrap; }   /* DMS bar type: Krypton, tracked caps */
+.title u { text-decoration:none; border-bottom:1px solid var(--ink); padding-bottom:3px; }
+#views { display:flex; flex:1; }
+#views span { font-size:11px; font-weight:600; letter-spacing:.12em; padding:4px 12px; border:1px solid var(--line); margin-right:-1px; cursor:pointer; background:var(--field); color:var(--mute); }
+#views span:first-child { border-radius:2px 0 0 2px; } #views span:last-child { border-radius:0 2px 2px 0; }
+#views span:hover { background:var(--field-hi); border-color:var(--line-hi); position:relative; }
+#views span.on { background:var(--accent); color:var(--on-accent); border-color:var(--line-hi); position:relative; }
+#status { font-size:11px; font-weight:600; letter-spacing:.12em; padding:4px 12px 4px 28px; border-radius:2px; background:var(--field); -webkit-backdrop-filter:none; backdrop-filter:none; }
+#status::after { content:""; position:absolute; left:10px; top:50%; width:8px; height:8px; margin-top:-4px;
+  border:1px solid var(--ink); border-radius:1px; background:transparent; }
+#status.live { background:var(--accent); color:var(--on-accent); }
+#status.live::after { background:var(--on-accent); border-color:var(--on-accent); }
+main { flex:1; min-height:0; display:grid; gap:20px; margin-top:20px; }
+#session { grid-template-columns:1fr 1fr; grid-template-rows:auto auto 1fr;
+  grid-template-areas:"cap course" "pomo course" "tx notes"; }
+#session > .card { min-width:0; }
+.c-cap { grid-area:cap; } .c-course { grid-area:course; } .c-pomo { grid-area:pomo; } .c-tx { grid-area:tx; } .c-notes { grid-area:notes; }
+.btns { flex-wrap:wrap; gap:8px; }
+.btns .btn { flex:none; }
+@media (max-width:720px) {                      /* narrow window: one scrolling column */
+  #stats { overflow:visible; }
+  body { overflow:auto; padding:0 12px 16px 10px; }
+  html, body { height:auto; min-height:100%; }
+  main { flex:none; overflow:visible; }
+  #session > .card { min-height:auto; }
+  #session { grid-template-columns:1fr; grid-template-rows:none; grid-template-areas:"cap" "pomo" "course" "tx" "notes"; }
+  .c-course { max-height:260px; } .c-tx, .c-notes { height:340px; }
+  #library { grid-template-columns:1fr; grid-template-rows:240px 1fr; }
+}
+@media (max-height:560px) and (min-width:721px) {        /* short window: keep two columns, let the page scroll */
+  html, body { height:auto; min-height:100%; } body { overflow:auto; }
+  main { flex:none; } #session > .card { min-height:auto; } #session { grid-template-rows:auto auto 300px; }
+}
+#library { grid-template-columns:270px minmax(0, 1fr); }
+#library > .card { min-width:0; }
+.hide { display:none !important; }
+.card { padding:10px 14px 12px; min-height:0; display:flex; flex-direction:column; gap:9px; }
+.kv { display:grid; grid-template-columns:70px 1fr; gap:4px 10px; font-size:12.5px; }
+.kv b { font-size:10.5px; color:var(--mute); text-transform:uppercase; letter-spacing:.14em; font-weight:600; padding-top:2px; }
+.track { height:14px; padding:2px; overflow:hidden; }
+.fill { height:100%; border-radius:1px; background:var(--accent); border-right:1px solid var(--steel); transition:width .15s linear; }
+html.dark .fill { border-right-color:var(--ink); }
+#msg { font-size:11.5px; color:var(--mute); min-height:16px; }
+.btn { font-size:10.5px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; padding:4px 11px; border-radius:2px; cursor:pointer; user-select:none; white-space:nowrap;
+  background:var(--field); -webkit-backdrop-filter:none; backdrop-filter:none; transition:background .1s linear, border-color .1s linear; }
+.btn:hover { background:var(--field-hi); border-color:var(--line-hi); }
+.btn:active { background:var(--accent); color:var(--on-accent); }
+.btn.small { font-size:10px; padding:3px 8px; }
+.row { display:flex; gap:10px; align-items:center; }
+.pomo { flex-wrap:wrap; font-size:11.5px; gap:6px 12px; }
+#pomomsg:empty { display:none; }
+.pomo label { display:flex; gap:6px; align-items:center; color:var(--mute); }
+.pomo input { width:52px; font:inherit; font-size:12.5px; padding:3px 6px; color:var(--ink); outline:none; }
+.row > select, .row > input { flex:1; min-width:0; font:inherit; font-size:12.5px; padding:4px 8px; color:var(--ink); outline:none; }
+select option { background:#eceef2; color:#0A0C10; }
+#saved { font-size:12px; overflow:hidden; flex:1; }
+#saved li { list-style:none; padding:3px 0; border-bottom:1px solid var(--rule); }
+#saved li:last-child { border-bottom:none; }
+#txl { flex:1; overflow:hidden; display:flex; flex-direction:column; justify-content:flex-end; -webkit-mask-image:linear-gradient(transparent, #000 30px); }
+#txl p { font-size:12.5px; line-height:1.45; padding:3px 0; border-bottom:1px solid var(--rule); }
+#txl p:last-child { border-bottom:none; font-weight:600; }
+#tabs { display:flex; }
+#tabs span { font-size:10px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; padding:3px 10px; border:1px solid var(--line); border-bottom:none; cursor:pointer;
+  border-radius:2px 2px 0 0; margin-right:-1px; background:transparent; color:var(--mute); }
+#tabs span:hover { color:var(--ink); }
+#tabs span.on { background:var(--field); color:var(--ink); position:relative; top:1px; border-color:var(--line-hi); }
+.wrap { flex:1; min-height:0; display:flex; flex-direction:column; }
+#nbody { flex:1; overflow:auto; font-size:12.5px; line-height:1.5; white-space:pre-wrap; border:1px solid var(--line-hi);
+  border-radius:0 2px 2px 2px; padding:7px 10px; background:var(--field); }
+/* library */
+#tree { flex:1; overflow:auto; font-size:12.5px; padding-right:4px; }
+.course { display:flex; align-items:center; gap:7px; font-weight:600; padding:5px 2px 3px; cursor:pointer; border-bottom:1px solid var(--line-hi); margin-top:6px; }
+.course .ico { width:15px; height:11px; border:1px solid var(--ink); border-radius:1px; position:relative; flex:none; }
+.course .ico::before { content:""; position:absolute; left:-1px; top:-4px; width:7px; height:3px; border:1px solid var(--ink); border-bottom:none; border-radius:1px 1px 0 0; }
+.course .n { margin-left:auto; font-size:10.5px; color:var(--mute); font-weight:normal; }
+.pg { padding:4px 6px 4px 22px; cursor:pointer; border-radius:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pg:hover { background:var(--field); }
+.pg.on { background:var(--accent); color:var(--on-accent); box-shadow:inset 2px 0 0 var(--steel); font-weight:600; }
+.pg.home { color:var(--mute); font-style:italic; }
+.pg.home.on { color:var(--on-accent); }
+#ptitle { font:inherit; font-size:16px; font-weight:600; padding:4px 8px; color:var(--ink); outline:none; flex:1; min-width:0; }
+#editor { flex:1; min-height:0; resize:none; font:12.5px/1.55 "Krypton","Monaspace Krypton","DejaVu Sans Mono",monospace; padding:8px 10px; color:var(--ink); outline:none; }
+#saveinfo { font-size:10.5px; color:var(--mute); margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.empty { flex:1; display:flex; align-items:center; justify-content:center; color:var(--mute); font-size:12.5px; text-align:center; line-height:1.6; }
+.lbl { font-size:11px; color:var(--mute); }
+/* stats: grass = one green ramp, empty → most (sequential); bars are steel, today is the accent */
+:root { --g0:rgba(10,12,16,.11); --g1:#b4dd8f; --g2:#6cbf5c; --g3:#2f9440; --g4:#1b5e2a; }
+html.dark { --g0:rgba(255,255,255,.09); --g1:#0e4429; --g2:#006d32; --g3:#26a641; --g4:#39d353; }
+#stats { grid-template-columns:1fr 1fr; grid-auto-rows:min-content; overflow:auto; padding:0 8px 8px 0; margin-right:-8px;
+  grid-template-areas:"tiles tiles" "grass grass" "times habits"; }
+.c-tiles { grid-area:tiles; } .c-grass { grid-area:grass; } .c-times { grid-area:times; } .c-habits { grid-area:habits; }
+#tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(104px, 1fr)); gap:8px 14px; }
+.tile b { display:block; font-size:10px; color:var(--mute); text-transform:uppercase; letter-spacing:.14em; font-weight:600; }
+.tile span { font-weight:600; font-size:21px; line-height:1.3; letter-spacing:-.01em; }
+.tile small { font-size:10.5px; color:var(--mute); margin-left:3px; }
+.goalbar { height:10px; margin-top:4px; padding:1px; overflow:hidden; }
+#grass { display:grid; grid-template-columns:26px minmax(0, 1fr); gap:3px 6px; font-size:10px; color:var(--mute); }
+#gmonths { grid-column:2; display:grid; grid-template-columns:repeat(53, minmax(0, 1fr)); height:12px; }
+#gmonths span { white-space:nowrap; overflow:visible; width:0; }
+#gdays { display:grid; grid-template-rows:repeat(7, 1fr); gap:3px; align-items:center; }
+#gcells { display:grid; grid-template-columns:repeat(53, minmax(0, 1fr)); min-width:0; grid-template-rows:repeat(7, auto); grid-auto-flow:column; gap:3px; }
+.gc { aspect-ratio:1; border-radius:1px; background:var(--g0); outline:1px solid transparent; }
+.gc[data-l="1"] { background:var(--g1); } .gc[data-l="2"] { background:var(--g2); } .gc[data-l="3"] { background:var(--g3); } .gc[data-l="4"] { background:var(--g4); }
+.gc.today { outline:1px solid var(--ink); outline-offset:1px; }
+.gc.pad { visibility:hidden; }
+.gc:hover { outline:1px solid var(--ink); }
+.glegend { display:flex; align-items:center; gap:3px; font-size:10.5px; color:var(--mute); justify-content:flex-end; }
+.glegend .gc { width:11px; }
+#tip { position:fixed; z-index:9; pointer-events:none; font-size:11.5px; padding:4px 9px; border-radius:2px; background:var(--tipbg); color:var(--tipfg); white-space:nowrap; display:none; }
+#bars { display:grid; grid-template-columns:repeat(14, 1fr); gap:4px; align-items:end; height:110px; border-bottom:1px solid var(--line-hi); padding-top:14px; }
+#bars div { position:relative; border-radius:2px 2px 0 0; background:var(--bar); min-height:0; }
+#bars div.zero { background:none; }
+#bars div.today { background:var(--accent); box-shadow:inset 0 0 0 1px var(--steel); }
+#bars div i { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); font-size:10px; font-style:normal; color:var(--mute); white-space:nowrap; padding-bottom:1px; }
+#barx { display:grid; grid-template-columns:repeat(14, 1fr); gap:4px; font-size:10px; color:var(--mute); text-align:center; }
+#hours { display:grid; grid-template-columns:repeat(24, 1fr); gap:2px; }
+#hours .gc { aspect-ratio:auto; height:16px; }
+#hourx { display:grid; grid-template-columns:repeat(4, 1fr); font-size:10px; color:var(--mute); }
+.cbar { display:grid; grid-template-columns:minmax(60px, 30%) 1fr 58px; gap:8px; align-items:center; font-size:11.5px; }
+.cbar .track { height:12px; }
+.cbar em { font-style:normal; color:var(--mute); text-align:right; }
+#recent li { list-style:none; display:grid; grid-template-columns:104px minmax(0, 1fr) auto; gap:8px; font-size:11.5px; padding:3px 0; border-bottom:1px solid var(--rule); }
+#recent li:last-child { border-bottom:none; }
+#recent li span:nth-child(2) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hb { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:7px 0; border-bottom:1px solid var(--rule); font-size:12.5px; }
+.hb:last-child { border-bottom:none; }
+.hb .nm { display:flex; align-items:center; gap:8px; font-weight:600; min-width:0; }
+.hb .nm .x { margin-left:auto; color:var(--mute); cursor:pointer; font-weight:normal; padding:0 4px; }
+.hb .nm .x:hover { color:var(--ink); }
+.hb .st { font-size:10.5px; color:var(--mute); text-align:right; white-space:nowrap; letter-spacing:.04em; }
+.hb .dots { grid-column:1 / -1; display:grid; grid-template-columns:repeat(30, 1fr); gap:2px; }
+.hb .dots .gc { aspect-ratio:auto; height:12px; }
+.hb .dots .gc.click { cursor:pointer; }
+#goal { font:inherit; font-size:12.5px; padding:3px 6px; color:var(--ink); outline:none; }
+.chk { width:16px; height:16px; border:1px solid var(--line-hi); border-radius:2px; flex:none; cursor:pointer; background:var(--field); position:relative; }
+.chk:hover { border-color:var(--ink); }
+.chk.on { background:var(--g3); border-color:var(--g3); }
+.chk.on::after { content:""; position:absolute; left:4.5px; top:1px; width:4px; height:8px; border:solid #fff; border-width:0 2px 2px 0; transform:rotate(45deg); }
+.chk.auto { cursor:default; border-style:dashed; }
+@media (max-width:720px) {
+  #stats { grid-template-columns:1fr; grid-template-areas:"tiles" "grass" "times" "habits"; }
+}
+</style></head><body>
+<video id="lake" autoplay muted loop playsinline disablepictureinpicture poster="/assets/lake_poster.jpg" src="/assets/lake.mp4"></video>
+<header><span class="title">PIVM <u>STUDY</u></span>
+  <span id="views"><span class="on" data-v="session">SESSION</span><span data-v="library">LIBRARY</span><span data-v="stats">STATS</span></span>
+  <span class="btn raised small" id="theme" onclick="theme(!document.documentElement.classList.contains('dark'), true)" title="light / dark">DARK</span>
+  <span id="status" class="raised">STARTING</span></header>
+
+<main id="session">
+  <div class="card raised c-cap"><h2>Capture <span class="sub">what this PC is playing</span></h2>
+    <div class="kv"><b>Output</b><span id="spk">…</span><b>Pi</b><span id="addr">…</span></div>
+    <div class="track inset"><div class="fill" id="lvl" style="width:0"></div></div>
+    <div id="msg"></div>
+    <div class="row btns"><span class="btn raised small" id="cast" onclick="api('cast')" title="stream this PC's main screen to the Pi (open PC Screen there)">CAST SCREEN</span>
+      <span class="btn raised small" id="claude" onclick="api('claude')" title="ON: Claude writes the notes and fills Notion. OFF: transcript only (saves Claude usage)">CLAUDE NOTES: ON</span></div></div>
+  <div class="card raised c-course"><h2>Course <span class="sub">new sessions are saved here</span></h2>
+    <div class="row"><select id="course" class="inset" onchange="api('course', { name:this.value })"></select>
+      <input id="newc" class="inset" placeholder="new course…" onkeydown="if (event.key === 'Enter') { api('course', { name:this.value }); this.value = ''; }"></div>
+    <ul id="saved"></ul></div>
+  <div class="card raised c-pomo"><h2>Pomodoro <span class="sub">timer on the Pi, in minutes</span></h2>
+    <div class="row pomo">
+      <label>Focus <input id="p_focus" class="inset" type="number" min="1" max="180"></label>
+      <label>Break <input id="p_break" class="inset" type="number" min="1" max="180"></label>
+      <label>Long break <input id="p_long" class="inset" type="number" min="1" max="180"></label>
+      <label>Long every <input id="p_every" class="inset" type="number" min="1" max="12"></label>
+      <span class="btn raised small" onclick="savePomo()" title="send to the Pi; a running timer finishes its current round first">SAVE</span></div>
+    <div id="pomomsg" class="sub"></div></div>
+  <div class="card raised c-tx"><h2>Transcript</h2><div id="txl"></div></div>
+  <div class="card raised c-notes"><h2>Notes</h2><div class="wrap"><div id="tabs"></div><div id="nbody"></div></div></div>
+</main>
+
+<main id="library" class="hide">
+  <div class="card raised"><h2>Courses</h2>
+    <div class="row"><select id="sort" class="inset" onchange="drawTree()"><option value="new">Newest first</option>
+      <option value="old">Oldest first</option><option value="az">A – Z</option></select>
+      <span class="btn raised small" onclick="api('github')" title="open the repo on GitHub">GITHUB</span></div>
+    <div class="row"><input id="newname" class="inset" placeholder="name…" onkeydown="if (event.key === 'Enter') newPage()">
+      <span class="btn raised small" onclick="newCourse()">+ COURSE</span><span class="btn raised small" onclick="newPage()">+ PAGE</span></div>
+    <div id="tree"></div></div>
+  <div class="card raised" id="pagecard">
+    <div class="empty" id="nopage">Pick a page on the left,<br>or type a name and press + PAGE to start one.</div>
+    <div class="wrap hide" id="pageview" style="gap:9px">
+      <div class="row"><input id="ptitle" class="inset" title="Enter to rename" onkeydown="if (event.key === 'Enter') this.blur()" onblur="retitle()">
+        <span class="btn raised small" onclick="api('open', sel).then(() => {})">OPEN</span>
+        <span class="btn raised small" onclick="copyPath()" title="copy this page's full file path">COPY PATH</span></div>
+      <div class="row"><span class="lbl">course</span><select id="moveto" class="inset" onchange="movePage(this.value)"></select>
+        <span class="btn raised small" id="rencourse" onclick="renameCourse()">RENAME COURSE</span>
+        <span class="btn raised small" onclick="delPage()">DELETE</span></div>
+      <textarea id="editor" class="inset" spellcheck="true" oninput="dirty()"></textarea>
+      <div class="row"><span class="btn raised" onclick="savePage()">SAVE</span><span class="lbl">Ctrl+S</span><span id="saveinfo"></span></div>
+    </div></div>
+</main>
+
+<main id="stats" class="hide">
+  <div class="card raised c-tiles"><h2>Study time <span class="sub">sessions + pomodoro focus rounds; overlaps count once</span></h2>
+    <div id="tiles"></div></div>
+  <div class="card raised c-grass"><h2>Last year <span class="sub" id="gsum"></span></h2>
+    <div id="grass"><div id="gmonths"></div><div id="gdays"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div><div id="gcells"></div></div>
+    <div class="glegend">less <span class="gc"></span><span class="gc" data-l="1"></span><span class="gc" data-l="2"></span><span class="gc" data-l="3"></span><span class="gc" data-l="4"></span> more
+      <span class="sub" style="margin-left:8px">(1–29 · 30–59 · 60–119 · 120+ min)</span></div></div>
+  <div class="card raised c-times"><h2>Session times</h2>
+    <div class="lbl">minutes per day, last 14 days</div>
+    <div id="bars"></div><div id="barx"></div>
+    <div class="lbl" style="margin-top:4px">when you study (all time, by hour)</div>
+    <div id="hours"></div><div id="hourx"><span>12a</span><span>6a</span><span>12p</span><span>6p</span></div>
+    <div class="lbl" style="margin-top:4px">by course</div><div id="cbars"></div>
+    <div class="lbl" style="margin-top:4px">recent sessions</div><ul id="recent"></ul></div>
+  <div class="card raised c-habits"><h2>Habits <span class="sub">tick today · click a square to fix a past day</span></h2>
+    <div class="row"><input id="newhabit" class="inset" placeholder="new habit… (Enter)" maxlength="40"
+      onkeydown="if (event.key === 'Enter' && this.value.trim()) api('habit_add', { name:this.value }).then(() => { this.value = ''; loadStats(); })">
+      <label class="lbl" style="display:flex;gap:6px;align-items:center;flex:none">daily goal
+        <input id="goal" class="inset" type="number" min="5" max="720" style="width:58px;flex:none" onchange="api('goal', { min:+this.value }).then(loadStats)"> min</label></div>
+    <div id="habits"></div></div>
+</main>
+<div id="tip"></div>
+
+<script>
+function theme(dark, save) {                    // follows Windows until you click; the click is remembered
+  document.documentElement.classList.toggle('dark', dark); document.getElementById('theme').textContent = dark ? 'LIGHT' : 'DARK';
+  if (save) localStorage.theme = dark ? 'dark' : 'light';
+}
+theme(localStorage.theme ? localStorage.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+const $ = id => document.getElementById(id), esc = s => s.replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' })[c]);
+let pomoEdit = false;
+document.addEventListener('input', e => { if (e.target.id && e.target.id.startsWith('p_')) pomoEdit = true; });
+async function savePomo() {
+  const b = {}; for (const k of ['focus', 'break', 'long', 'every']) b[k] = +$('p_' + k).value || 0;
+  $('pomomsg').textContent = 'sending to the Pi…';
+  try { await api('pomo', b); pomoEdit = false; $('pomomsg').textContent = 'saved: the Pi uses it now (a running round finishes first)'; }
+  catch (e) { $('pomomsg').textContent = 'not saved: ' + e; }
+}
+async function api(action, body = {}) {
+  const r = await fetch('/api/' + action, { method:'POST', headers:{ 'X-PIVM':'1', 'Content-Type':'application/json' }, body:JSON.stringify(body) });
+  const j = await r.json(); if (j.error) { alert(j.error); throw j.error; } return j;
+}
+// ---- view switch
+document.querySelectorAll('#views span').forEach(t => t.onclick = () => {
+  document.querySelectorAll('#views span').forEach(x => x.classList.toggle('on', x === t));
+  for (const v of ['session', 'library', 'stats']) $(v).classList.toggle('hide', t.dataset.v !== v);
+  if (t.dataset.v === 'library') loadTree();
+  if (t.dataset.v === 'stats') loadStats();
+});
+
+// ---- session view
+function sections(txt) {        // same split as the Pi page
+  const out = []; let cur = { name:'Notes', lines:[] };
+  for (let l of txt.split('\n')) {
+    const m = l.match(/^#{1,3}\s+(.+)$/) || l.match(/^(Terms|Quiz|Key points|Summary|Sources)\s*:\s*$/i);
+    if (m) { if (cur.lines.some(s => s.trim())) out.push(cur); cur = { name:m[1].slice(0, 14), lines:[] }; continue; }
+    cur.lines.push(l.replace(/^\s*[-*]\s+/, '· ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)'));
+  }
+  if (cur.lines.some(s => s.trim())) out.push(cur);
+  return out.length ? out : [{ name:'Notes', lines:['Claude writes notes here every 5 minutes,', 'and final notes + sources when you flip toggle 1 off.'] }];
+}
+let tab = 0, lastNotes = null, lastTab = -1, lastOpts = '', S = null;
+const NAMES = { starting:'STARTING', waiting:'WAITING FOR PI', listening:'LISTENING', summarizing:'WRITING NOTES', error:'ERROR' };
+async function tick() {
+  let s; try { s = S = await (await fetch('/state')).json(); } catch (e) { return; }
+  $('status').textContent = NAMES[s.status] || s.status; $('status').className = 'raised' + (s.status === 'listening' ? ' live' : '');
+  $('spk').textContent = s.speaker || '…'; $('addr').textContent = s.addr ? s.addr + ' : 5151' : '…';
+  $('lvl').style.width = Math.min(100, s.level * 600) + '%'; $('msg').textContent = s.msg;
+  $('cast').textContent = s.cast ? 'STOP CAST' : 'CAST SCREEN';
+  $('claude').textContent = 'CLAUDE NOTES: ' + (s.claude ? 'ON' : 'OFF');
+  for (const k of ['focus', 'break', 'long', 'every'])               // fill in, but never under the cursor
+    if (s.pomo && document.activeElement !== $('p_' + k) && !pomoEdit) $('p_' + k).value = s.pomo[k];
+  const opts = ['', ...s.courses].map(c => `<option value="${esc(c)}"${c === s.course ? ' selected' : ''}>${c ? esc(c) : '— pick a course —'}</option>`).join('');
+  if (opts !== lastOpts && document.activeElement !== $('course')) { $('course').innerHTML = opts; lastOpts = opts; }
+  $('saved').innerHTML = s.saved.length ? s.saved.slice(0, 3).map(p => `<li>${esc(p.replace(/\.md$/, ''))}</li>`).join('')
+    : `<li class="lbl">${s.course ? 'no sessions yet' : 'no course: sessions go to Inbox'}</li>`;
+  $('txl').innerHTML = s.lines.length ? s.lines.slice(-12).map(l => `<p>${esc(l)}</p>`).join('') : '<p class="lbl">nothing yet: play a lecture once the Pi is listening</p>';
+  const secs = sections(s.notes); tab %= secs.length;
+  if (s.notes !== lastNotes || tab !== lastTab) {
+    lastNotes = s.notes; lastTab = tab;
+    $('tabs').innerHTML = secs.map((x, i) => `<span class="${i === tab ? 'on' : ''}" onclick="tab=${i}">${esc(x.name)}</span>`).join('');
+    $('nbody').textContent = secs[tab].lines.join('\n').trim();
+  }
+}
+setInterval(tick, 400); tick();
+
+// ---- library view
+let T = [], sel = null, fold = {}, unsaved = false;
+if (location.hash.startsWith('#library')) setTimeout(() => {      // deep link: #library or #library/<course>/<page>
+  document.querySelector('[data-v=library]').click();
+  const [, c, p] = location.hash.split('/').map(decodeURIComponent); if (c && p) pickPage(c, p);
+});
+if (location.hash === '#stats') setTimeout(() => document.querySelector('[data-v=stats]').click());
+async function loadTree() { T = await (await fetch('/api/tree')).json(); drawTree(); }
+function drawTree() {
+  const how = $('sort').value;
+  const order = (a, b) => how === 'az' ? a.name.localeCompare(b.name) : how === 'old' ? a.mtime - b.mtime : b.mtime - a.mtime;
+  $('tree').innerHTML = T.map(c => {
+    const pages = c.pages.filter(p => p.name !== c.course).sort(order), shut = fold[c.course] === false;
+    const home = c.pages.some(p => p.name === c.course);
+    return `<div class="course" data-c="${esc(c.course)}"><span class="ico"></span>${esc(c.course)}<span class="n">${pages.length}</span></div>` +
+      (shut ? '' : (home ? row(c.course, c.course, 'home') : '') + pages.map(p => row(c.course, p.name, '')).join(''));
+  }).join('') || '<p class="lbl" style="padding:8px">No courses yet. Type a name and press + COURSE.</p>';
+  $('moveto').innerHTML = T.map(c => `<option${sel && c.course === sel.c ? ' selected' : ''}>${esc(c.course)}</option>`).join('');
+}
+const row = (c, p, cls) => `<div class="pg ${cls} ${sel && sel.c === c && sel.p === p ? 'on' : ''}" data-c="${esc(c)}" data-p="${esc(p)}">${esc(cls ? 'course home' : p)}</div>`;
+$('tree').onclick = e => {
+  const el = e.target.closest('[data-c]'); if (!el) return;
+  if (el.dataset.p !== undefined) return pickPage(el.dataset.c, el.dataset.p);
+  fold[el.dataset.c] = fold[el.dataset.c] === false; drawTree();     // fold / unfold the course
+};
+async function pickPage(c, p) {
+  if (unsaved && !confirm('Discard unsaved changes?')) return;
+  const r = await api('read', { c, p }); sel = { c, p }; unsaved = false;
+  $('nopage').classList.add('hide'); $('pageview').classList.remove('hide');
+  $('ptitle').value = p; $('ptitle').disabled = $('moveto').disabled = p === c;
+  $('editor').value = r.text; $('saveinfo').textContent = ''; drawTree();
+}
+async function copyPath() {                      // full path of the open page -> clipboard
+  if (!sel) return;
+  const { path } = await api('path', sel);
+  try { await navigator.clipboard.writeText(path); }
+  catch (e) {                                   // older engines / no clipboard permission: the textarea fallback
+    const t = document.createElement('textarea'); t.value = path; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  $('saveinfo').textContent = 'copied: ' + path;
+}
+function dirty() { unsaved = true; $('saveinfo').textContent = 'unsaved'; }
+async function savePage() { if (!sel) return; await api('save', { ...sel, text:$('editor').value }); unsaved = false; $('saveinfo').textContent = 'saved · syncing to GitHub'; }
+async function retitle() {
+  const t = $('ptitle').value.trim(); if (!sel || !t || t === sel.p) return;
+  if (unsaved) await savePage();
+  const r = await api('rename', { ...sel, title:t }); sel = r; await loadTree(); $('ptitle').value = r.p;
+}
+async function movePage(to) { if (!sel || to === sel.c) return; if (unsaved) await savePage(); sel = await api('move', { ...sel, to }); await loadTree(); }
+async function delPage() {
+  if (!sel || sel.p === sel.c || !confirm(`Delete "${sel.p}"? (it goes to the vault's .trash folder)`)) return;
+  await api('delete', sel); sel = null; unsaved = false; $('pageview').classList.add('hide'); $('nopage').classList.remove('hide'); loadTree();
+}
+async function renameCourse() {
+  const n = prompt('Rename course "' + sel.c + '" to:', sel.c); if (!n || n === sel.c) return;
+  const r = await api('rename_course', { c:sel.c, name:n }); sel = { c:r.c, p:sel.p === sel.c ? r.c : sel.p }; await loadTree(); pickPage(sel.c, sel.p);
+}
+async function newCourse() { const n = $('newname').value.trim(); if (!n) return $('newname').focus(); await api('new_course', { name:n }); $('newname').value = ''; loadTree(); }
+async function newPage() {
+  const t = $('newname').value.trim(); if (!t) return $('newname').focus();
+  const c = sel ? sel.c : (S && S.course) || (T[0] && T[0].course);
+  if (!c) return alert('Make a course first (+ COURSE).');
+  const r = await api('new_page', { c, title:t }); $('newname').value = ''; await loadTree(); pickPage(r.c, r.p);
+}
+// ---- stats view
+
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const dayOf = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const hm = m => m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + m % 60 + 'm' : '');
+const lvl = m => !m ? 0 : m < 30 ? 1 : m < 60 ? 2 : m < 120 ? 3 : 4;
+const fmt = (d, o) => d.toLocaleDateString(undefined, o || { weekday:'short', month:'short', day:'numeric' });
+function tipOn(el, text) { el.dataset.tip = text; }
+document.addEventListener('mousemove', e => {
+  const el = e.target.closest && e.target.closest('[data-tip]'), t = $('tip');
+  if (!el) return t.style.display = 'none';
+  t.textContent = el.dataset.tip; t.style.display = 'block';
+  const w = t.offsetWidth; t.style.left = Math.min(innerWidth - w - 6, Math.max(6, e.clientX - w / 2)) + 'px'; t.style.top = (e.clientY - 34) + 'px';
+});
+async function loadStats() {
+  const s = await (await fetch('/api/stats')).json(), T = s.tiles, today = dayOf(s.today), D = s.days;
+  if (document.activeElement !== $('goal')) $('goal').value = s.goal;
+  const pct = Math.min(100, Math.round(T.today / s.goal * 100));
+  $('tiles').innerHTML = [
+    ['Today', hm(T.today), `<div class="goalbar inset" title="${pct}% of ${s.goal} min goal"><div class="fill" style="width:${pct}%"></div></div>`],
+    ['Last 7 days', hm(T.week), ''], ['Streak', T.streak, `<small>day${T.streak === 1 ? '' : 's'}</small>`],
+    ['Best streak', T.best, `<small>day${T.best === 1 ? '' : 's'}</small>`], ['All time', hm(T.total), ''],
+    ['Sessions', T.sessions, `<small>avg ${hm(T.avg)}</small>`], ['Pomodoros', T.pomos, '<small>focus rounds</small>'],
+  ].map(([k, v, x]) => `<div class="tile"><b>${k}</b><span>${v}</span>${x}</div>`).join('');
+  // grass: 53 weeks, Sunday-first columns, today in the last column
+  const start = new Date(today); start.setDate(start.getDate() - today.getDay() - 52 * 7);
+  let cells = '', months = '', lastM = -1, yearMin = 0, yearDays = 0;
+  for (let w = 0; w < 53; w++) {
+    const first = new Date(start); first.setDate(first.getDate() + w * 7);
+    if (first.getMonth() !== lastM && first.getDate() <= 7 + (w ? 0 : 7)) { months += `<span style="grid-column:${w + 1}">${fmt(first, { month:'short' })}</span>`; lastM = first.getMonth(); }
+    for (let d = 0; d < 7; d++) {
+      const x = new Date(start); x.setDate(x.getDate() + w * 7 + d); const k = iso(x), v = D[k];
+      if (x > today) { cells += '<span class="gc pad"></span>'; continue; }
+      if (v && v.min) { yearMin += v.min; yearDays++; }
+      const tip = fmt(x) + ' · ' + (v && v.min ? hm(v.min) + (v.sessions ? ` · ${v.sessions} session${v.sessions > 1 ? 's' : ''}` : '') + (v.pomos ? ` · ${v.pomos} pomodoro${v.pomos > 1 ? 's' : ''}` : '') : 'no study');
+      cells += `<span class="gc${k === s.today ? ' today' : ''}" data-l="${lvl(v && v.min)}" data-tip="${esc(tip)}"></span>`;
+    }
+  }
+  $('gcells').innerHTML = cells; $('gmonths').innerHTML = months;
+  $('gsum').textContent = `${hm(yearMin)} over ${yearDays} day${yearDays === 1 ? '' : 's'}`;
+  // last 14 days
+  const last = [...Array(14)].map((_, i) => { const x = new Date(today); x.setDate(x.getDate() - 13 + i); return x; });
+  const vals = last.map(x => (D[iso(x)] || {}).min || 0), top = Math.max(s.goal, ...vals), maxi = vals.indexOf(Math.max(...vals));
+  $('bars').innerHTML = vals.map((v, i) => `<div class="${v ? '' : 'zero'}${i === 13 ? ' today' : ''}" style="height:${v / top * 100}%"
+      data-tip="${esc(fmt(last[i]) + ' · ' + (v ? hm(v) : 'no study'))}">${v && (i === maxi || i === 13) ? `<i>${hm(v)}</i>` : ''}</div>`).join('');
+  $('barx').innerHTML = last.map((x, i) => `<span>${i % 2 ? '' : x.getDate()}</span>`).join('');
+  const hmax = Math.max(1, ...s.hours);
+  $('hours').innerHTML = s.hours.map((m, h) => `<span class="gc" data-l="${m ? Math.min(4, Math.ceil(m / hmax * 4)) : 0}"
+      data-tip="${(h % 12 || 12) + (h < 12 ? 'am' : 'pm')}–${((h + 1) % 12 || 12) + (h + 1 < 12 || h === 23 ? 'am' : 'pm')} · ${hm(m)} total"></span>`).join('');
+  const cmax = Math.max(1, ...s.courses.map(c => c[1]));
+  $('cbars').innerHTML = s.courses.map(([c, m]) => `<div class="cbar"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c)}</span>
+      <div class="track inset"><div class="fill" style="width:${m / cmax * 100}%"></div></div><em>${hm(m)}</em></div>`).join('') || '<p class="lbl">no sessions yet</p>';
+  $('recent').innerHTML = s.recent.map(r => `<li><span class="lbl">${fmt(dayOf(r.date), { month:'short', day:'numeric' })} ${r.start}</span>
+      <span title="${esc(r.course + ' · ' + r.title)}">${esc(r.title)}</span><span class="lbl">${hm(r.min)}</span></li>`).join('') || '<li class="lbl">no sessions yet</li>';
+  // habits: last 30 days as squares
+  const d30 = [...Array(30)].map((_, i) => { const x = new Date(today); x.setDate(x.getDate() - 29 + i); return iso(x); });
+  $('habits').innerHTML = s.habits.map(h => {
+    const done = new Set(h.days), on = done.has(s.today);
+    return `<div class="hb"><span class="nm"><span class="chk${on ? ' on' : ''}${h.auto ? ' auto' : ''}" ${h.auto ? 'title="ticks itself when you reach the goal"' : `onclick="habitCheck('${h.id}')"`}></span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.name)}</span>${h.auto ? '' : `<span class="x" title="delete habit" onclick="habitDel('${h.id}', this)">✕</span>`}</span>
+      <span class="st">STREAK ${h.streak} · BEST ${h.best}</span>
+      <div class="dots">${d30.map(k => `<span class="gc${h.auto ? '' : ' click'}${k === s.today ? ' today' : ''}" data-l="${done.has(k) ? 3 : 0}"
+        data-tip="${esc(fmt(dayOf(k)) + (done.has(k) ? ' · done' : ' · not done'))}"${h.auto ? '' : ` onclick="habitCheck('${h.id}','${k}')"`}></span>`).join('')}</div></div>`;
+  }).join('') + (s.habits.length < 2 ? '<p class="lbl" style="padding-top:6px">Add a habit above: e.g. "Flashcards", "Practice exam", "Read 20 pages".</p>' : '');
+}
+async function habitCheck(id, date) { await api('habit_check', { id, date }); loadStats(); }
+async function habitDel(id, el) { if (confirm('Delete habit "' + el.previousElementSibling.textContent + '" and its history?')) { await api('habit_del', { id }); loadStats(); } }
+setInterval(() => { if (!$('stats').classList.contains('hide') && document.activeElement.tagName !== 'INPUT') loadStats(); }, 60000);
+
+document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { e.preventDefault(); savePage(); } });
+// ---- background: the lake video behind frosted glass. If this machine can't keep up it steps down, measured, not guessed:
+// glass (blur + video) -> flat (no blur, more opaque panels) -> still (poster image only). ?fx=glass|flat|still forces one.
+// Pass = the video reaches the screen at >= 83% of its frame rate (<video data-fps>, default 24), < 10% of its frames dropped,
+// and the page draws at >= 24 fps.
+const FX = ['glass', 'flat', 'still'];
+function setFx(l) {
+  const h = document.documentElement, v = document.getElementById('lake');
+  h.classList.toggle('flat', l !== 'glass'); h.classList.toggle('still', l === 'still');
+  if (l === 'still' && v) { v.pause(); v.removeAttribute('src'); v.load(); }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function fxMeasure(v, ms) {               // { vfps, fps, drop } over ms of visible time
+  while (document.visibilityState !== 'visible') await sleep(500);
+  const q0 = v.getVideoPlaybackQuality(); let vf = 0, n = 0, on = true; const t0 = performance.now();
+  const vcb = () => { vf++; if (on) v.requestVideoFrameCallback(vcb); };
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(vcb);
+  await new Promise(r => { const f = () => { n++; performance.now() - t0 < ms ? requestAnimationFrame(f) : r(); }; requestAnimationFrame(f); });
+  on = false; const t = (performance.now() - t0) / 1000, q1 = v.getVideoPlaybackQuality();
+  const shown = q1.totalVideoFrames - q0.totalVideoFrames, drop = (q1.droppedVideoFrames - q0.droppedVideoFrames) / Math.max(1, shown);
+  return { vfps: (v.requestVideoFrameCallback ? vf : shown - (q1.droppedVideoFrames - q0.droppedVideoFrames)) / t, fps: n / t, drop };
+}
+async function fxProbe() {
+  const v = document.getElementById('lake'), forced = new URLSearchParams(location.search).get('fx');
+  const report = (l, m) => fetch('/fx/' + l + (m ? '/' + Math.round(m.vfps) + 'v' + Math.round(m.fps) + 'f' + Math.round(m.drop * 100) + 'd' : '')).catch(() => {});
+  if (FX.includes(forced)) { setFx(forced); return report(forced); }
+  try { await v.play(); } catch (e) { setFx('still'); return report('still'); }
+  let m;
+  for (const l of ['glass', 'flat']) {
+    setFx(l); await sleep(2500);                // let decoding and the first paints settle
+    m = await fxMeasure(v, 4000);
+    if (m.vfps >= .83 * (+v.dataset.fps || 24) && m.drop < .1 && m.fps >= 24) return report(l, m);
+  }
+  setFx('still'); report('still', m);
+}
+fxProbe();
+</script></body></html>

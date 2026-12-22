@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""PIVM "PC Screen": shows the PC's screen on the Pi. pc/cast_screen.py pushes JPEG frames to port 5152
+(token line from /etc/pivm/study.token, then 4-byte big-endian length + JPEG, repeated). This keeps only the newest
+frame; the page in Chromium kiosk (127.0.0.1:8767) pulls one frame at a time (/frame long-poll), so it never
+queues more than it can draw and a slow moment drops frames instead of building lag.
+Only runs while the menu's PC Screen item is open (the menu starts it with Chromium)."""
+import http.server, secrets, socket, struct, threading
+
+PUSH_PORT, UI_PORT, TOKEN = 5152, 8767, '/etc/pivm/study.token'
+PAGE = b"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:800px;height:480px;background:#111;overflow:hidden;cursor:none;font:14px sans-serif;color:#777}
+canvas{position:absolute;inset:0}
+p{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;margin:0}
+</style></head><body><p id="w">waiting for the PC: run cast_screen on it (hold A+B to exit)</p><canvas id="c" width="800" height="480"></canvas>
+<script>
+// pull one frame at a time: ask for the next only after drawing this one, so the Pi never queues frames
+const g = document.getElementById('c').getContext('2d'); let seq = -1;
+async function loop() {
+  try {
+    const r = await fetch('/frame?after=' + seq);
+    if (r.status === 200) {
+      seq = +r.headers.get('X-Seq'); const b = await createImageBitmap(await r.blob());
+      const k = Math.min(800 / b.width, 480 / b.height), w = b.width * k, h = b.height * k;
+      g.fillStyle = '#111'; g.fillRect(0, 0, 800, 480); g.drawImage(b, (800 - w) / 2, (480 - h) / 2, w, h); b.close();
+      document.getElementById('w').style.display = 'none';
+    }
+  } catch (e) { await new Promise(r => setTimeout(r, 1000)); }
+  loop();
+}
+loop();
+</script></body></html>"""
+
+frame, seq = b'', 0
+new = threading.Condition()
+
+
+def pusher():
+    global frame, seq
+    token = open(TOKEN).read().strip().encode()
+    srv = socket.create_server(('', PUSH_PORT))
+    while True:
+        c, _ = srv.accept(); c.settimeout(10)
+        try:
+            f = c.makefile('rb')
+            if not secrets.compare_digest(f.readline().strip(), token): c.close(); continue
+            while True:
+                hdr = f.read(4)
+                if len(hdr) < 4: break
+                n, = struct.unpack('>I', hdr)
+                if n > 4_000_000: break                     # not a sane frame: drop the link
+                data = f.read(n)
+                if len(data) < n: break
+                with new: frame, seq = data, seq + 1; new.notify_all()
+        except OSError:
+            pass
+        c.close()
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if not self.path.startswith('/frame'):
+            return self.send(PAGE, 'text/html')
+        after = int(self.path.partition('after=')[2] or -1)
+        with new:                                            # long-poll: wait (up to 5 s) for a frame newer than "after"
+            new.wait_for(lambda: seq != after and frame, timeout=5)
+            data, n = frame, seq
+        if n == after or not data: self.send_response(204); self.end_headers(); return
+        self.send(data, 'image/jpeg', n)
+
+    def send(self, body, ctype, n=0):
+        self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('X-Seq', str(n))
+        self.send_header('Cache-Control', 'no-store'); self.send_header('Content-Length', str(len(body))); self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a): pass
+
+
+if __name__ == '__main__':
+    threading.Thread(target=pusher, daemon=True).start()
+    http.server.ThreadingHTTPServer(('127.0.0.1', UI_PORT), H).serve_forever()

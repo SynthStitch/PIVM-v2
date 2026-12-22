@@ -1,0 +1,10 @@
+[Unit]
+Description=PIVM dim blue status LED
+
+[Service]
+ExecStart=/usr/local/bin/led-blue
+ExecStopPost=/usr/bin/pinctrl set 20 op dl
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

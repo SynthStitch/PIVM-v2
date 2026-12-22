@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""PIVM study deck: live transcript of the PC's audio + study notes + pomodoro + a dot-matrix owl study pal.
+The study port (5151) is only open while toggle 1 (GPIO5) is ON and this screen is open. Flip it OFF = socket
+closed, connection dropped, nothing listens. The PC (pc/study_sender.py) streams s16le 16 kHz mono after a token
+line (/etc/pivm/study.token). Chunks go to OpenAI speech-to-text (key in /etc/pivm/openai.key), and the text goes
+back to the PC, which writes the notes with `claude -p` and pushes them to NOTES.
+The screen is study.html in Chromium kiosk (the menu starts both); this process serves it, and its assets (lake video,
+poster, fonts), on 127.0.0.1:8765. The page reports its background mode (glass / flat / still, see study.html) to /fx/."""
+import array, http.server, io, json, mmap, os, queue, re, secrets, signal, socket, struct, subprocess, sys, threading, time, urllib.request, uuid, wave
+
+BTN_A, BTN_B, LISTEN, TOGGLES = 17, 27, 5, (5, 6, 13)    # LISTEN = toggle 1 (toggle 4 is PWR on GPIO3)
+PORT, RATE = 5151, 16000
+MODEL = 'gpt-4o-mini-transcribe'
+DIR = '/var/lib/pivm/study'
+NOTES = DIR + '/notes.txt'
+TASKS = '/var/lib/pivm/today.json'
+CLAUDE = '/run/pivm/claude'                         # one word from the PC: what Claude is doing (cat pose)
+GRASS = '/var/lib/pivm/grass.json'                   # last 49 days of study minutes (the PC writes it; home screen grid too)
+POMO_LOG = '/var/lib/pivm/pomo-log.jsonl'          # one {"t": end epoch, "min": length} line per finished focus round (PC stats read it)
+POMO = '/var/lib/pivm/pomo.json'                    # {"focus", "break", "long": minutes, "every": focus rounds per long break}; set from the PC app
+PAGE, UI_PORT = '/usr/local/share/pivm/study.html', 8765   # served to Chromium kiosk on this Pi only
+ASSETS = '/usr/local/share/pivm/assets'            # lake video + poster + fonts for the page (/assets/...)
+LED_FLAG = '/run/pivm-listen'                      # led-blue shows red while this exists
+KEY, TOKEN = '/etc/pivm/openai.key', '/etc/pivm/study.token'
+BLOCK = RATE // 10 * 2                             # 0.1 s of s16le audio
+QUIET = 150          # mean |sample| below this = silence. ponytail: fixed level, raise it if PC hiss gets sent
+MIN_S, MAX_S = 15, 30                              # cut a chunk at a pause after 15 s, or hard at 30 s
+
+
+def cut_point(levels):
+    """levels = mean |sample| per 0.1 s block of the current chunk. True = send the chunk now."""
+    n = len(levels)
+    return n >= MAX_S * 10 or (n >= MIN_S * 10 and max(levels[-3:]) < QUIET)
+
+
+def loud(levels):
+    return sum(l >= QUIET for l in levels) > len(levels) * 0.05
+
+
+def level(block):
+    a = array.array('h', block[:len(block) // 2 * 2]); return sum(map(abs, a)) / max(1, len(a))
+
+
+class Gpio:
+    def __init__(self):
+        subprocess.run(['pinctrl', 'set', '%d,%d,%s' % (BTN_A, BTN_B, ','.join(map(str, TOGGLES))), 'ip', 'pu'])
+        self.m = mmap.mmap(os.open('/dev/gpiomem', os.O_RDWR | os.O_SYNC), 4096); self.prev = {}
+
+    def lev(self, g): return struct.unpack_from('<I', self.m, 0x34)[0] >> g & 1
+
+    def pressed(self, g):
+        now = self.lev(g); was = self.prev.get(g, 1); self.prev[g] = now
+        return was == 1 and now == 0
+
+
+def transcribe(pcm, prompt):
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE); w.writeframes(pcm)
+    b = uuid.uuid4().hex; body = b''
+    for k, v in (('model', MODEL), ('prompt', prompt[-500:]), ('response_format', 'json')):
+        body += ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v)).encode()
+    body += ('--%s\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n' % b).encode()
+    body += buf.getvalue() + ('\r\n--%s--\r\n' % b).encode()
+    req = urllib.request.Request('https://api.openai.com/v1/audio/transcriptions', body, {
+        'Authorization': 'Bearer ' + open(KEY).read().strip(), 'Content-Type': 'multipart/form-data; boundary=' + b})
+    return json.load(urllib.request.urlopen(req, timeout=60))['text'].strip()
+
+
+class Deck:
+    def __init__(self):
+        self.io = Gpio(); self.run = True; self.on = False; self.conn = None; self.peer = self.course = ''
+        self.lines = []; self.busy = False; self.err = ''; self.q = queue.Queue()
+        os.makedirs(DIR, exist_ok=True)
+        if not os.path.exists(TOKEN):
+            fd = os.open(TOKEN, os.O_WRONLY | os.O_CREAT, 0o600); os.write(fd, secrets.token_hex(16).encode()); os.close(fd)
+        self.token = open(TOKEN).read().strip()
+        self.log = os.path.join(DIR, time.strftime('%Y-%m-%d_%H%M') + '.txt')
+        threading.Thread(target=self.server, daemon=True).start()
+        threading.Thread(target=self.worker, daemon=True).start()
+
+    def say(self, text):
+        self.lines.append(text); open(self.log, 'a').write(text + '\n')
+
+    # ---- network: the port exists only while toggle 4 is ON
+    def server(self):
+        srv = None; pcm = b''; lv = []
+        while self.run:
+            self.on = self.io.lev(LISTEN) == 0
+            if self.on and srv is None:
+                srv = socket.create_server(('', PORT)); srv.settimeout(0.3); open(LED_FLAG, 'w').close()
+            if not self.on and srv is not None:
+                if self.conn: self.conn.close(); self.conn = None
+                srv.close(); srv = None
+                if os.path.exists(LED_FLAG): os.remove(LED_FLAG)
+            if srv is None: time.sleep(0.1); continue
+            if self.conn is None:
+                try: c, addr = srv.accept()
+                except OSError: continue
+                c.settimeout(3)
+                head = b''
+                try:
+                    while b'\n' not in head and len(head) < 512: head += c.recv(512) or b'\n'
+                except OSError: pass
+                line, _, rest = head.partition(b'\n')                     # "token<TAB>course"
+                tok, _, course = line.partition(b'\t')
+                if not secrets.compare_digest(tok.strip(), self.token.encode()): c.close(); continue
+                self.course = course.decode(errors='replace').strip()[:60]
+                c.settimeout(0.3); self.conn, self.peer, pcm = c, addr[0], rest; lv = []
+                continue
+            try: data = self.conn.recv(8192)
+            except socket.timeout: data = None
+            except OSError: data = b''
+            if data == b'':                                   # PC hung up
+                self.conn.close(); self.conn = None
+            if data: pcm += data
+            while len(pcm) >= BLOCK * (len(lv) + 1):
+                lv.append(level(pcm[len(lv) * BLOCK:(len(lv) + 1) * BLOCK]))
+            if lv and (cut_point(lv) or self.conn is None or not self.on):
+                if loud(lv): self.q.put(pcm[:len(lv) * BLOCK])
+                pcm = pcm[len(lv) * BLOCK:]; lv = []
+        if srv: srv.close()
+        if os.path.exists(LED_FLAG): os.remove(LED_FLAG)
+
+    def worker(self):
+        while True:
+            pcm = self.q.get(); self.busy = True
+            try:
+                t = transcribe(pcm, ' '.join(self.lines[-5:]))
+                if t:
+                    self.say(t); self.err = ''
+                    try: self.conn and self.conn.sendall(('T %s\n' % t).encode())
+                    except OSError: pass
+            except Exception as e:
+                self.err = str(e)[:60]
+            self.busy = False
+
+
+class App:
+    """Pomodoro + buttons + the page's /state. A = start/pause, B = next notes tab, hold B 1 s = reset pomodoro.
+    Hold A 1 s = dark/light (auto: dark 19:00-07:00 until toggled). Hold A+B 1 s = back to the menu (the menu watches that)."""
+    PLAN = {'focus': 25, 'break': 5, 'long': 15, 'every': 4}      # defaults; pomo.json overrides
+
+    def __init__(self, deck):
+        self.d = deck; self.fx = ''; self.tab = 0; self.happy = self.shock = self.party = 0; self.goal_seen = None; self.born = time.monotonic(); self.a_down = self.b_down = None; self.dark = None   # None = by the clock
+        self.pomo_m = None; self.load_plan()
+        self.mode, self.left, self.running, self.done = 'focus', self.LEN['focus'], False, 0
+        self.notes_m = os.path.getmtime(NOTES) if os.path.exists(NOTES) else 0
+
+    def load_plan(self):                       # (re)read pomo.json; a timer sitting at its full length takes the new length
+        self.pomo_m = os.path.getmtime(POMO) if os.path.exists(POMO) else 0
+        try: d = json.load(open(POMO))
+        except (OSError, ValueError): d = {}
+        plan = {}
+        for k, v in self.PLAN.items():
+            try: plan[k] = max(1, min(12 if k == 'every' else 180, int(d.get(k, v))))
+            except (TypeError, ValueError): plan[k] = v
+        old = getattr(self, 'LEN', None)
+        self.plan = plan; self.LEN = {k: plan[k] * 60 for k in ('focus', 'break', 'long')}
+        if old and not self.running and self.left == old[self.mode]: self.left = self.LEN[self.mode]
+
+    def log_focus(self, minutes=None):
+        try:
+            with open(POMO_LOG, 'a') as f: f.write(json.dumps({'t': int(time.time()), 'min': minutes or self.plan['focus']}) + '\n')
+        except OSError: pass
+
+    def log_partial(self):                                     # cut-short focus round (reset / leaving Study): keep it if >= 5 min
+        done = (self.LEN['focus'] - self.left) / 60
+        if self.mode == 'focus' and done >= 5: self.log_focus(round(done)); self.left = self.LEN['focus']
+
+    def key(self, k):
+        if k == 'a':
+            self.running = not self.running
+            if self.running and self.mode == 'focus': self.shock = time.monotonic() + 1.5   # startled, then study/lecture
+        elif k == 'b': self.tab += 1
+        elif k == 'r': self.log_partial(); self.mode, self.left, self.running = 'focus', self.LEN['focus'], False
+        elif k == 'd': self.dark = not self.is_dark()
+
+    def is_dark(self):
+        h = time.localtime().tm_hour
+        return self.dark if self.dark is not None else (h >= 19 or h < 7)
+
+    def tick(self, dt):
+        io = self.d.io; a, b = io.lev(BTN_A) == 0, io.lev(BTN_B) == 0
+        now = time.monotonic()
+        if a and not b and self.a_down is None: self.a_down = now
+        if not a and self.a_down is not None:                    # A released: short = start/pause, long = dark/light
+            self.key('d' if now - self.a_down > 1 else 'a'); self.a_down = None
+        if b and not a and self.b_down is None: self.b_down = now
+        if not b and self.b_down is not None:                    # B released: short = tab, long = reset
+            self.key('r' if now - self.b_down > 1 else 'b'); self.b_down = None
+        if a and b: self.a_down = self.b_down = None             # A+B = leaving, not a press
+        if self.running:
+            self.left -= dt
+            if self.left <= 0:
+                if self.mode == 'focus':
+                    self.done += 1; self.log_focus()
+                    self.mode = 'long' if self.done % self.plan['every'] == 0 else 'break'
+                else: self.mode = 'focus'
+                self.left, self.running, self.happy = self.LEN[self.mode], False, time.monotonic() + 8
+        if (os.path.getmtime(POMO) if os.path.exists(POMO) else 0) != self.pomo_m: self.load_plan()
+        m = os.path.getmtime(NOTES) if os.path.exists(NOTES) else 0
+        if m != self.notes_m: self.notes_m, self.happy, self.tab = m, time.monotonic() + 6, 0
+
+    def today(self):
+        try: d = json.load(open(TASKS))
+        except (OSError, ValueError): return []
+        return [{'t': t, 'done': d['base'][n] is not None and self.d.io.lev(g) != d['base'][n]}
+                for n, (t, g) in enumerate(zip(d['tasks'], TOGGLES)) if t]
+
+    def claude_act(self):                                    # what Claude is doing on the PC (pc/study_sender.py pi_act)
+        try: word, age = open(CLAUDE).read().strip(), time.time() - os.path.getmtime(CLAUDE)
+        except OSError: return ''
+        if word == 'dizzy': return word if age < 20 else ''                               # an error: wobble 20 s
+        return word if word in ('think', 'research', 'filing', 'upload') and age < 900 else ''   # stale after 15 min
+
+    def celebrated(self):                                    # today's minutes just crossed the daily goal -> 6 s of confetti
+        try: g = json.load(open(GRASS)); today, goal = g['min'][-1], g.get('goal', 60)
+        except (OSError, ValueError, KeyError, IndexError): return False
+        if g.get('today') != time.strftime('%Y-%m-%d'): return False
+        if self.goal_seen is None: self.goal_seen = today                                  # already met before Study opened: no party
+        if self.goal_seen < goal <= today: self.party = time.monotonic() + 6
+        self.goal_seen = today
+        return time.monotonic() < self.party
+
+    def mood(self):                                          # the cat's pose: first match wins
+        d, focus, now = self.d, self.running and self.mode == 'focus', time.monotonic()
+        night = time.localtime().tm_hour < 5                                                # midnight to 5 am
+        if now < self.born + 3: return 'wave'                                               # hello when Study opens
+        if now < self.happy: return 'happy'
+        if self.celebrated(): return 'celebrate'
+        if now < self.shock: return 'shock'
+        act = self.claude_act()
+        if act: return act                                                                  # think / research / filing / upload / dizzy
+        if d.busy: return 'write'
+        if focus and self.left < max(180, self.LEN['focus'] * 0.15): return 'tired'      # round nearly over: needs a break
+        if self.running and self.mode == 'long': return 'snack'                            # long break
+        if self.running and self.mode != 'focus': return 'stretch'                         # short break
+        if night and (focus or d.conn): return 'nightowl'
+        if d.conn: return 'lecture' if focus else 'listen'                                  # PC audio coming in
+        if focus: return 'study'                                                            # reading, no audio
+        if d.on: return 'idle'                                                              # toggle 1 up, PC not connected yet
+        try: idle = not any(json.load(open(GRASS))['min'][-3:])                            # nothing today or the 2 days before
+        except (OSError, ValueError, KeyError): idle = False
+        if idle: return 'bored'
+        return 'yawn' if int(time.time()) % 40 < 2 else 'sleep'                            # a yawn every 40 s
+
+    def state(self):
+        d = self.d
+        mood = self.mood()
+        return {'on': d.on, 'conn': bool(d.conn), 'peer': d.peer, 'course': d.course, 'err': d.err, 'lines': d.lines[-8:],
+                'notes': open(NOTES, encoding='utf-8').read() if os.path.exists(NOTES) else '', 'tab': self.tab,
+                'today': self.today(), 'fx': self.fx, 'page': int(os.path.getmtime(PAGE)), 'mood': mood, 'dark': self.is_dark(), 'pomo': {'mode': self.mode, 'left': max(0, int(self.left)),
+                'len': self.LEN[self.mode], 'running': self.running, 'done': self.done, 'plan': self.plan}}
+
+
+ASSET_TYPES = {'.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.txt': 'text/plain'}
+
+
+def send_asset(h, root, rel):
+    """GET /assets/<rel> from root, with byte ranges (video seeks and loops). False if there is no such file."""
+    base = os.path.realpath(root); p = os.path.realpath(os.path.join(base, rel))
+    if not p.startswith(base + os.sep) or not os.path.isfile(p): return False
+    size = os.path.getsize(p); a, b = 0, size - 1
+    m = re.match(r'bytes=(\d*)-(\d*)$', h.headers.get('Range', ''))
+    if m and (m.group(1) or m.group(2)):
+        if m.group(1): a = int(m.group(1)); b = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+        else: a = max(0, size - int(m.group(2)))
+        if a > b: h.send_response(416); h.send_header('Content-Range', 'bytes */%d' % size); h.end_headers(); return True
+        h.send_response(206); h.send_header('Content-Range', 'bytes %d-%d/%d' % (a, b, size))
+    else: h.send_response(200)
+    h.send_header('Content-Type', ASSET_TYPES.get(os.path.splitext(p)[1], 'application/octet-stream'))
+    h.send_header('Content-Length', str(b - a + 1)); h.send_header('Accept-Ranges', 'bytes'); h.send_header('Cache-Control', 'max-age=86400')
+    h.end_headers()
+    try:
+        with open(p, 'rb') as f:
+            f.seek(a); left = b - a + 1
+            while left > 0:
+                chunk = f.read(min(1 << 16, left))
+                if not chunk: break
+                h.wfile.write(chunk); left -= len(chunk)
+    except (BrokenPipeError, ConnectionResetError): pass      # the browser drops video requests it no longer needs
+    return True
+
+
+def serve(app):
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith('/assets/') and send_asset(self, ASSETS, self.path[8:].split('?')[0]): return
+            if self.path.startswith('/fx/'): app.fx = self.path[4:44]; body, ctype = b'ok', 'text/plain'
+            elif self.path.startswith('/key/'): app.key(self.path[5:6]); body, ctype = b'ok', 'text/plain'
+            elif self.path == '/state': body, ctype = json.dumps(app.state()).encode(), 'application/json'
+            else: body, ctype = open(PAGE, 'rb').read(), 'text/html; charset=utf-8'
+            self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('Cache-Control', 'no-store')
+            self.end_headers(); self.wfile.write(body)
+
+        def log_message(self, *a): pass
+    http.server.ThreadingHTTPServer(('127.0.0.1', UI_PORT), H).serve_forever()
+
+
+if __name__ == '__main__':
+    assert cut_point([500] * 300) and not cut_point([500] * 160) and cut_point([500] * 150 + [10] * 3)
+    assert not cut_point([10] * 100) and loud([10] * 90 + [900] * 10) and not loud([10] * 100)
+    assert level(struct.pack('<4h', 100, -100, 300, -300)) == 200
+    d = Deck(); app = App(d)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))      # the menu terminates us on exit: run the finally below
+    threading.Thread(target=serve, args=(app,), daemon=True).start()
+    print('study deck on http://127.0.0.1:%d' % UI_PORT, flush=True)
+    try:
+        t = time.monotonic()
+        while True:
+            time.sleep(0.05); now = time.monotonic(); app.tick(now - t); t = now
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.log_partial(); d.run = False; time.sleep(0.5)

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""The PIVM sigil as shimmering ASCII art (green phosphor). Fits itself to the terminal; Ctrl+C quits.
+sigil-ascii [hexcolour]   e.g. sigil-ascii e0bd7c for sepia. Density grid: /usr/local/share/pivm/sigil.txt"""
+import os, random, shutil, sys, time
+
+GRID = [l.rstrip('\n') for l in open('/usr/local/share/pivm/sigil.txt')]
+SETS = ['', '.,', ':-', '^~!', '7?|', 'YJL', 'S5Z', 'GPB', 'B0#', '#@']   # glyphs per density 1..9
+col = sys.argv[1] if len(sys.argv) > 1 else 'ff2a1a'
+R, G, B = (int(col[i:i + 2], 16) for i in (0, 2, 4))
+
+def fit(cols, rows):                                     # nearest-neighbour downsample to the terminal
+    gw, gh = len(GRID[0]), len(GRID)
+    s = min(1.0, cols / gw, rows / gh)
+    w, h = max(1, int(gw * s)), max(1, int(gh * s))
+    return [[int(GRID[int(y / s)][int(x / s)]) for x in range(w)] for y in range(h)], w, h
+
+def paint(cells, pick, w, h, cols, rows):
+    ox, oy = (cols - w) // 2, (rows - h) // 2; out = ['\x1b[H\x1b[2J']
+    for y, row in enumerate(cells):
+        out.append('\x1b[%d;%dH' % (oy + y + 1, ox + 1))
+        for x, d in enumerate(row):
+            if d == 0: out.append(' '); continue
+            k = 0.25 + 0.75 * d / 9                           # brighter = denser
+            out.append('\x1b[38;2;%d;%d;%dm%s' % (R * k, G * k, B * k, pick[y][x]))
+    sys.stdout.write(''.join(out) + '\x1b[0m'); sys.stdout.flush()
+
+def main():
+    sys.stdout.write('\x1b[?25l')                             # hide cursor
+    size = None
+    try:
+        while True:
+            cols, rows = shutil.get_terminal_size()
+            if (cols, rows) != size:
+                size = (cols, rows); cells, w, h = fit(cols, rows)
+                pick = [[random.choice(SETS[d]) if d else ' ' for d in row] for row in cells]
+            for _ in range(max(1, w * h // 40)):                # shimmer: re-roll ~2.5% of glyphs per frame
+                y, x = random.randrange(h), random.randrange(w); d = cells[y][x]
+                if d: pick[y][x] = random.choice(SETS[d])
+            paint(cells, pick, w, h, cols, rows); time.sleep(0.12)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sys.stdout.write('\x1b[0m\x1b[?25h\x1b[2J\x1b[H')
+
+if __name__ == '__main__':
+    assert len(SETS) == 10 and all(len(l) == len(GRID[0]) for l in GRID)
+    main()

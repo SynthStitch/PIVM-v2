@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PIVM Assembly Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work — a service manual for a small instrument
+   IDEA a Sony-style service manual sheet: gray stock, black rules, numbered steps, orange caution marks
+   PICTURE the exploded view of the case from Fusion, large, with the 11 step photos beside each step
+   COLOUR warm gray ground, near-black ink, PIVM orange #e8691d accent, white label plates
+   TYPE Barlow Condensed 700 + Barlow
+   LAYOUT laptop: title+fastener tally left, exploded view right; steps as image|text rows. phone: title, picture, steps stacked */
+:root{color-scheme:light dark;--bg:light-dark(#d9d8d3,#1b1b1c);--panel:light-dark(#efeee9,#262627);--ink:light-dark(#151515,#ecebe6);--mute:light-dark(#55544f,#a9a8a2);--rule:light-dark(#151515,#5a5a58);--org:#e8691d;--plate:light-dark(#ffffff,#303031)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip;margin:0}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;letter-spacing:-.01em;margin:0}
+h1{font-size:clamp(40px,6vw,64px)}
+h2{font-size:clamp(26px,3.2vw,34px)}
+h3{font-size:22px}
+p{margin:.4em 0}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,44px);align-items:center}
+.lead{font-size:18px;max-width:34em}
+.tally{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:10px;margin-top:22px}
+.tally div{background:var(--plate);border:1.5px solid var(--rule);padding:10px 12px}
+.tally b{display:block;font:700 34px/1 "Barlow Condensed",sans-serif}
+.tally span{font-size:14px;color:var(--mute)}
+.hero{background:#2d3140;border:1.5px solid var(--rule);padding:0;overflow:hidden}
+.hero img{display:block;width:100%;height:auto}
+.cap{font-size:14px;color:var(--mute);margin-top:8px}
+.rule{border-top:3px solid var(--rule);margin:0}
+.steps{display:grid;gap:0}
+.step{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(18px,3vw,40px);padding-block:26px;border-bottom:1.5px solid color-mix(in srgb,var(--rule) 35%,transparent);align-items:start}
+.step img{display:block;width:100%;background:#2d3140;border:1.5px solid var(--rule)}
+.num{display:inline-grid;place-items:center;width:44px;height:44px;background:var(--ink);color:var(--bg);font:700 26px/1 "Barlow Condensed",sans-serif;margin-right:12px;flex:none}
+.sh{display:flex;align-items:center;margin-bottom:8px}
+ul{margin:.3em 0;padding-left:1.2em}
+li{margin:.25em 0}
+.fx{display:inline-block;background:var(--plate);border:1px solid var(--rule);padding:0 6px;font-weight:600;white-space:nowrap}
+.warn{border-left:5px solid var(--org);background:color-mix(in srgb,var(--org) 12%,var(--panel));padding:8px 12px;margin-top:10px}
+.noimg{display:grid;place-items:center;min-height:160px;background:var(--panel);border:1.5px dashed var(--rule);color:var(--mute);font:600 20px "Barlow Condensed",sans-serif;text-align:center;padding:16px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(18px,3vw,40px)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--plate);border:1.5px solid var(--rule)}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid color-mix(in srgb,var(--rule) 25%,transparent);vertical-align:top}
+th{font:700 17px "Barlow Condensed",sans-serif;background:var(--ink);color:var(--bg)}
+td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1px solid #0004}
+@media(max-width:760px){.top,.step,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}}
+</style>
+
+<section class="band"><div class="wrap top">
+  <div>
+    <h1>PIVM assembly guide</h1>
+    <p class="lead">Eleven steps from bare prints to a working Pi monitor. Every fastener comes from your M2–M5 hex kit, and the order keeps every screw reachable: case hardware first, electronics last, back cover snaps on.</p>
+    <div class="tally">
+      <div><b>23</b><span>printed parts</span></div>
+      <div><b>8</b><span>M3×20 (handles + fan)</span></div>
+      <div><b>12</b><span>M3×12 (frames)</span></div>
+      <div><b>8</b><span>M2×6 (Pi + encoder)</span></div>
+      <div><b>18</b><span>M2×8 (IO plates + fuse)</span></div>
+      <div><b>8</b><span>8×2 mm magnets</span></div>
+      <div><b>16</b><span>5×2 mm magnets</span></div>
+    </div>
+  </div>
+  <div>
+    <div class="hero"><img src="img/exploded.png" alt="Exploded view: back cover and speaker tray pulled back, side frames and label plates out to the sides, bezel frame, control plates and handles pulled forward."></div>
+    <p class="cap">Exploded view from the Fusion model. Front parts pull forward, internals and the back cover pull back.</p>
+  </div>
+</div></section>
+
+<hr class="rule">
+
+<section class="band"><div class="wrap steps" id="steps"></div></section>
+
+<hr class="rule">
+
+<section class="band"><div class="wrap two">
+  <div>
+    <h2>GPIO wiring</h2>
+    <p>Female Dupont jumpers on the 40-pin header. Inputs use the Pi's internal pull-ups and switch to ground.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Part</th><th>Signal</th><th>Pin</th></tr></thead>
+      <tbody id="pins"></tbody>
+    </table></div>
+  </div>
+  <div>
+    <h2>Service and swaps</h2>
+    <ul>
+      <li><b>Change a control plate:</b> undo its four front M2 screws and lift it out; no need to open the case. New plates are 47.1 × 39.4 mm with Ø2.4 holes at the corners.</li>
+      <li><b>Remove the screen:</b> slide the speaker tray out first, then push the two top hooks up and tilt the panel back.</li>
+      <li><b>Pull a label plate:</b> lever it out of its pocket with a fingernail; the magnets let go.</li>
+      <li><b>SD card:</b> it faces the front and is buried behind the controls. Boot from USB, or flash it before step 7.</li>
+      <li><b>Handles:</b> reachable from the back with a long 2.5 mm hex key, but easiest with the case empty.</li>
+    </ul>
+    <h2 style="margin-top:22px">Tools</h2>
+    <p>2.0 and 2.5 mm hex keys (a long one for the handles), 1.5 mm hex for M2, CA glue, side cutters for zip ties, soldering iron for the switch leads and the amp board.</p>
+  </div>
+</div></section>
+
+<script>
+{
+const S=[
+ {t:'Prep the shell',img:'s1-shell.png',b:['Clean any stringing from the vent slots and the control carrier.','Run an M3 screw once into each pilot hole to cut the threads before parts go on.','Glue four <span class="fx">8×2 magnets</span> into the pockets in the back-edge posts with CA.'],w:'Mark one face of every magnet before gluing. The cover magnets in step 10 must attract these, not repel.'},
+ {t:'Fit the handles',img:'s2-front.png',b:['Hold each handle against the face beside the control strip, pads flat.','From inside the case, drive <span class="fx">2× M3×20</span> per handle through the posts behind the front wall into the handle pads.'],w:'Do this now. Once the screen and Pi are in, the lower screws are hard to reach.'},
+ {t:'Bezel frame',img:'s2-front.png',b:['Seat the black frame around the screen opening; it sits flush with no glue.','Fix with <span class="fx">4× M3×12</span> from the front, one at each corner, into the posts behind the wall.']},
+ {t:'Side frames and label plates',img:'s3-sides.png',b:['Fit each side frame with <span class="fx">4× M3×12</span> at the corners.','Glue two <span class="fx">5×2 magnets</span> into each label pocket in the shell and two into the back of each label plate, checking that each pair attracts. The plates then just press into their pockets: orange and spec on the right, warning and serial on the left.']},
+ {t:'Build the control plates',img:'s4-controls.png',b:['Mount 2 buttons and the LED (with 330 Ω on its lead) in the buttons plate, and 2 toggles in each toggle plate, using their panel nuts.','Screw the encoder board to its plate with <span class="fx">4× M2×6</span>.','Solder or crimp leads now, while the plates are on the bench.','Set each plate into its carrier opening from the front and fix it with <span class="fx">4× M2×8</span>, one in each corner.']},
+ {t:'Screen',img:'s5-screen-pi.png',b:['The screen\'s HDMI, micro-USB and ON/OFF switch face the right wall, behind the two side port windows. Straight plugs reach in through those windows, and the switch stays reachable after assembly.','Through the open back: lower edge first under the two bottom hooks, then tilt the top forward until the top hooks click.'],w:'The speaker tray must be out to do this. That is why the speakers come later.'},
+ {t:'Gridfinity floor, Pi and amplifier',img:'s5-screen-pi.png',b:['Drop the Gridfinity baseplate insert into the back half of the floor so it sits on the two floor pegs.','Screw the Pi 4 to the 2×2 Pi bin with <span class="fx">4× M2×6</span>, ports toward the back, and set the bin into the middle four cells.','Slide the PAM8403 into the rails of the 1×1 amp bin until it hits the stop, and set it in the front-left cell.','Optional: 6×2 magnets in the insert and bin feet. The three spare cells take any Gridfinity bin later.']},
+ {t:'Wiring',img:'s6-wiring.png',b:['Plug the jumpers in per the GPIO table below.','Run the control bundle along the front wall and close the three zip ties through the anchors above the carrier.','Connect micro-HDMI to the screen and the 3.5 mm cable from the Pi to the amp input.','Power: the 5 V 10 A supply comes in through the rear slot. Its + lead goes through the 10 A fuse (6×32, wires soldered to the caps, closed in the printed fuse cover with <span class="fx">2× M2×8</span>) into a Wago for 5 V; its − lead goes to a second Wago for ground. Use 18 AWG throughout.','From the Wagos run: the Pi (USB-C pigtail), the screen (micro-USB pigtail into its 5V IN), the PAM8403 +/−, and an MT3608 boost module set to 12 V for the fan.'],w:'Keep the fuse right at the supply, before the Wagos. Set the supply to 5.1–5.2 V if it has a trim pot.'},
+ {t:'Speakers',img:'s6-wiring.png',b:['Pull the blue rubber mounting pegs out of both speakers; they will not fit between the bays.','Stand both speakers on edge in the tray, drivers facing up, one at each end with the spacer block between them. Turn each so its magnet faces OUTWARD (front speaker toward the screen, rear speaker toward the back) so the magnets never face each other.','Pass each lead out through the window in the tray side wall at the end it exits, and let it hang down outside the tray.','Slide the tray onto the ceiling rails from the back until it meets the front stop blocks. The drivers now sit under the top vents.','Wire the front speaker to L+/L− and the rear one to R+/R− on the amp. Never ground a speaker lead.']},
+ {t:'Back cover',img:'s7-back.png',b:['Glue four <span class="fx">8×2 magnets</span> into the cover pockets, checking polarity against the shell, and let them cure.','Fan: feed the Noctua plug in through the cable hole in the cover and connect it to the 12 V boost output (leave the blue PWM wire free for full speed). Set the fan on the outside of the cover over the vent slots, put the black guard over it, and drive <span class="fx">4× M3×20</span> through the guard and fan corners into the cover.','Drop the cover into the rim at the back of the shell: it sits on the inner ledge all round and the magnets pull it home. Hook a finger in the notch at the top centre, or grip the fan guard, to pull it off again.']},
+ {t:'Feet',img:null,b:['Glue the four feet to the underside corners, or print them in TPU for grip.','Power up: plug in the 5 V 10 A supply.']}
+];
+document.getElementById('steps').innerHTML=S.map((s,i)=>`
+ <article class="step">
+  ${s.img?`<img src="img/${s.img}" alt="Step ${i+1}: ${s.t}" loading="lazy">`:`<div class="noimg">Underside: four feet at the corners</div>`}
+  <div>
+   <div class="sh"><span class="num">${i+1}</span><h3>${s.t}</h3></div>
+   <ul>${s.b.map(x=>`<li>${x}</li>`).join('')}</ul>
+   ${s.w?`<p class="warn">${s.w}</p>`:''}
+  </div>
+ </article>`).join('');
+const P=[
+ ['Button A','GPIO17','11','#d8e04a'],['Button B','GPIO27','13','#d8e04a'],['Buttons ground','GND','9','#222'],
+ ['Encoder A / B','GPIO23 / GPIO24','16 / 18','#3fa45d'],['Encoder common','GND','20','#222'],
+ ['ACT LED (via 330 Ω)','GPIO12','32','#3b6ad8'],['LED ground','GND','34','#222'],
+ ['Toggles 1–3, PWR','GPIO5 / 6 / 13 / 19','29 / 31 / 33 / 35','#e8691d'],['Toggles ground (daisy-chained)','GND','39','#222'],
+ ['Amp, screen, Pi, fan boost power','Wago 5V / GND','not from the header','#d23a2e']
+];
+document.getElementById('pins').innerHTML=P.map(r=>`<tr><td><span class="dot" style="background:${r[3]}"></span>${r[0]}</td><td class="n">${r[1]}</td><td class="n">${r[2]}</td></tr>`).join('');
+}
+</script>
+
+</html>

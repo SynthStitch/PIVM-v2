@@ -1,0 +1,19 @@
+[Unit]
+Description=PIVM launcher menu on the screen
+After=systemd-user-sessions.service sound.target
+Conflicts=getty@tty1.service
+
+[Service]
+ExecStartPre=-/usr/bin/setfont -C /dev/tty1 CyrKoi-TerminusBold28x14
+ExecStartPre=-/usr/bin/setvtrgb /etc/pivm/pivm.vtrgb
+ExecStart=/usr/local/bin/pivm-menu
+Environment=TERM=linux
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

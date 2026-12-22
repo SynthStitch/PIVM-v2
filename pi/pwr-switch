@@ -1,0 +1,12 @@
+#!/bin/sh
+# PIVM PWR toggle (GPIO3, pin 5). ON = switch closed to GND (reads 0).
+# Flipping to OFF (reads 1) for ~1 s runs a clean shutdown.
+# Booting with the switch already OFF is ignored until it has been ON once, so you can't get locked out.
+# ponytail: 0.5 s polling via pinctrl; gpio-shutdown overlay only triggers on the opposite (closed) position.
+pinctrl set 3 ip pu
+armed=0; off=0
+while sleep 0.5; do
+  if [ "$(pinctrl lev 3)" = 0 ]; then armed=1; off=0
+  elif [ "$armed" = 1 ]; then off=$((off + 1)); [ "$off" -ge 2 ] && exec systemctl poweroff
+  fi
+done

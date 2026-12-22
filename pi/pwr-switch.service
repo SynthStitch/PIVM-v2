@@ -1,0 +1,9 @@
+[Unit]
+Description=PIVM PWR toggle -> clean shutdown
+
+[Service]
+ExecStart=/usr/local/bin/pwr-switch
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

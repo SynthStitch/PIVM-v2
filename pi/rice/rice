@@ -1,0 +1,8 @@
+#!/bin/sh
+# PIVM rice layout: neofetch | cava (audio visualizer) over btop. Tiles are placed + undecorated by openbox
+# rules that match these titles (see rice.sh). Run from the desktop: rice
+# fetch refreshes every minute; no interactive shell (bash would print the DietPi banner over it)
+banner &                                           # Skynet banner art (Hermes skin) as the fetch tile
+lxterminal -t rice-viz    -e cava &                    # audio visualizer (Spotify/YouTube via loopback)
+lxterminal -t rice-top    -e btop &
+pkill -f "^python3 /usr/local/bin/sigil" 2>/dev/null   # ponytail: sigil off, the fetch tile is just the logo now; `sigil &` brings it back

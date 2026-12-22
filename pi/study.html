@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<!-- PIVM study deck, 800x480 Chromium kiosk. Chrome Void glass (~/Documents/cybersigil-desktop/DESIGN.md): the lake video
+     (/assets/lake.mp4: 854x480 at 12 fps, the most the Pi shows smoothly with the blur on; study-deck serves
+     /usr/local/share/pivm/assets) behind frosted panels; same tokens as pc/sender.html.
+     Dot-matrix numbers + a pixel study cat. State from /state (study-deck). Test keys: space start/pause, tab notes tab, r reset. -->
+<html><head><meta charset="utf-8"><title>PIVM study</title>
+<style>
+/* Chrome Void glass, same tokens as pc/sender.html: the lake video moves behind frosted panels, the UI stays still. Panel opacity
+   is measured against the video (65% white keeps #3A3F47 >= 4.5:1 over its darkest blurred frame; 75% without blur). Night
+   (or hold A) = 75% black glass + silver text. html.flat / html.still = the fallbacks the fx script picks on a slow frame rate. */
+@font-face { font-family:"Krypton"; src:url(/assets/fonts/krypton-Regular.woff2) format("woff2"); font-weight:400; }
+@font-face { font-family:"Krypton"; src:url(/assets/fonts/krypton-SemiBold.woff2) format("woff2"); font-weight:600 700; }
+:root { --glass:rgba(255,255,255,.65); --field:rgba(255,255,255,.76); --blur:14px;
+  --line:rgba(0,0,0,.25); --line-hi:rgba(0,0,0,.6); --ink:#0A0C10; --mute:#3A3F47; --rule:rgba(10,12,16,.16); --dot:rgba(10,12,16,.14);
+  --accent:#9FBBD0; --on-accent:#0A0C10; --steel:#2A3440; }
+html.dark { --glass:rgba(6,6,7,.75); --field:rgba(20,21,24,.8);
+  --line:rgba(255,255,255,.22); --line-hi:rgba(255,255,255,.55); --ink:#eceef2; --mute:#b1b4ba; --rule:rgba(255,255,255,.13); --dot:rgba(255,255,255,.13); }
+html.flat { --blur:0px; --glass:rgba(255,255,255,.75); --field:rgba(255,255,255,.84); }
+html.flat.dark { --glass:rgba(6,6,7,.85); --field:rgba(20,21,24,.88); }
+* { box-sizing:border-box; margin:0; padding:0; }
+html, body { width:800px; height:480px; overflow:hidden; color:var(--ink); cursor:none;
+  font-family:"Krypton","Monaspace Krypton","DejaVu Sans Mono",monospace; }
+html { background:#2c4a55 url(/assets/lake_poster.jpg) center / cover no-repeat; }
+#lake { position:fixed; left:0; top:0; width:800px; height:480px; object-fit:cover; z-index:-1; pointer-events:none; }
+html.still #lake { display:none; }
+.glass { background:var(--glass); border:1px solid var(--line); border-radius:2px; -webkit-backdrop-filter:blur(var(--blur)); backdrop-filter:blur(var(--blur)); }
+h2 { font-weight:600; font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; display:flex; align-items:center; gap:8px; }
+h2::after { content:""; flex:1; border-top:1px solid var(--rule); }
+.sub { font-size:10px; color:var(--mute); font-weight:normal; letter-spacing:.02em; text-transform:none; }
+.raised { position:relative; background:var(--glass); border:1px solid var(--line); border-radius:2px;
+  -webkit-backdrop-filter:blur(var(--blur)); backdrop-filter:blur(var(--blur)); }
+.inset { border:1px solid var(--line); border-radius:2px; background:var(--field); }
+header, main, footer { isolation:isolate; }
+header { position:absolute; top:6px; left:16px; right:22px; height:40px; display:flex; align-items:center; justify-content:space-between; padding:0 10px 0 12px; }
+header .title { font-weight:600; font-size:17px; letter-spacing:.24em; line-height:1; }   /* DMS bar type: Krypton, tracked caps */
+header .title u { text-decoration:none; border-bottom:1px solid var(--ink); padding-bottom:3px; }
+header .mid { display:flex; gap:12px; align-items:center; }
+#status { font-size:10.5px; font-weight:600; letter-spacing:.12em; padding:4px 10px 4px 26px; border-radius:2px; position:relative; background:var(--field);
+  -webkit-backdrop-filter:none; backdrop-filter:none; }
+#status::after { content:""; position:absolute; left:9px; top:50%; width:8px; height:8px; margin-top:-4px;   /* switch knob */
+  border:1px solid var(--ink); border-radius:1px; background:transparent; }
+#status.live { background:var(--accent); color:var(--on-accent); }
+#status.live::after { background:var(--on-accent); border-color:var(--on-accent); }
+main { position:absolute; top:52px; left:16px; right:22px; height:364px; display:grid; grid-template-columns:430px 1fr; gap:20px; }
+.col { display:flex; flex-direction:column; gap:18px; min-height:0; }
+.card { padding:10px 14px 12px; min-height:0; display:flex; flex-direction:column; gap:8px; }
+#pomo { height:170px; }
+#pomo canvas { display:block; margin:0 auto; }
+.prow { display:flex; align-items:center; gap:10px; }
+.track { flex:1; height:14px; padding:2px; overflow:hidden; }
+.fill { height:100%; border-radius:1px; background:var(--accent); border-right:1px solid var(--steel); transition:width .4s linear; }
+html.dark .fill { border-right-color:var(--ink); }
+.btn { font-size:10.5px; font-weight:600; letter-spacing:.12em; padding:3px 10px; border-radius:2px; background:var(--field); -webkit-backdrop-filter:none; backdrop-filter:none; }
+.btn.pressed { background:var(--accent); color:var(--on-accent); }
+#tx { flex:1; }
+#txl { flex:1; overflow:hidden; -webkit-mask-image:linear-gradient(transparent, #000 30px); display:flex; flex-direction:column; justify-content:flex-end; }
+#txl p { font-size:12.5px; line-height:1.4; padding:3px 0; border-bottom:1px solid var(--rule); }
+#txl p:last-child { border-bottom:none; font-weight:600; }
+#notes { height:226px; }
+#tabs { display:flex; gap:0; margin-top:-2px; }
+#tabs span { font-size:9.5px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; padding:3px 8px; border:1px solid var(--line); border-bottom:none;
+  border-radius:2px 2px 0 0; margin-right:-1px; background:transparent; color:var(--mute); }
+#tabs span.on { background:var(--field); color:var(--ink); position:relative; top:1px; border-color:var(--line-hi); }
+#nwrap { flex:1; min-height:0; display:flex; flex-direction:column; }
+#nbody { flex:1; min-height:0; overflow:hidden; font-size:11.5px; line-height:1.45; white-space:pre-wrap; border:1px solid var(--line-hi);
+  border-radius:0 2px 2px 2px; padding:6px 9px; background:var(--field); }
+#today { flex:1; }
+#tlist li { list-style:none; font-size:12px; padding:4px 0; display:flex; gap:9px; align-items:center; border-bottom:1px solid var(--rule); }
+#tlist li:last-child { border-bottom:none; }
+.box { width:14px; height:14px; border:1px solid var(--line-hi); border-radius:2px; flex:none; position:relative; background:var(--field); }
+.done .box { background:var(--accent); border-color:var(--steel); }
+.done .box::after { content:""; position:absolute; left:3.5px; top:0; width:4px; height:8px; border:solid var(--on-accent); border-width:0 2px 2px 0; transform:rotate(40deg); }
+.done span { text-decoration:line-through; color:var(--mute); }
+footer { position:absolute; left:16px; right:22px; bottom:4px; height:56px; }
+#owl { position:absolute; bottom:0; left:0; image-rendering:pixelated; }
+#owl.night { filter:drop-shadow(0 0 1px rgba(236,238,242,.55)); }
+#say { position:absolute; bottom:30px; font-size:10px; font-weight:600; letter-spacing:.06em; padding:2px 8px; border-radius:2px; white-space:nowrap; background:var(--field); -webkit-backdrop-filter:none; backdrop-filter:none; }
+#hint { position:absolute; right:10px; bottom:8px; font-size:9.5px; color:var(--mute); letter-spacing:.02em; }
+.err { color:#a33; font-weight:600; }
+html.dark .err { color:#ff8a8a; }
+.lbl { font-size:10.5px; color:var(--mute); }
+</style></head><body>
+<video id="lake" data-fps="12" autoplay muted loop playsinline disablepictureinpicture poster="/assets/lake_poster.jpg" src="/assets/lake.mp4"></video>
+<header class="glass"><span class="title">PIVM <u>STUDY</u></span>
+  <span class="mid"><canvas id="clock" width="80" height="22"></canvas><span class="lbl" id="date"></span></span>
+  <span id="status" class="raised">OFF</span></header>
+<main>
+  <div class="col">
+    <div class="card raised" id="pomo"><h2><span id="ptab">Focus</span><span class="sub" id="pinfo"></span></h2>
+      <canvas id="digits" width="318" height="84"></canvas>
+      <div class="prow"><div class="track inset"><div class="fill" id="fill"></div></div><span class="btn raised" id="pbtn">START</span></div></div>
+    <div class="card raised" id="tx"><h2>Transcript</h2><div id="txl"></div></div>
+  </div>
+  <div class="col">
+    <div class="card raised" id="notes"><h2>Notes <span class="sub" id="course"></span></h2><div id="nwrap"><div id="tabs"></div><div id="nbody"></div></div></div>
+    <div class="card raised" id="today"><h2>Today</h2><ul id="tlist"></ul></div>
+  </div>
+</main>
+<footer class="glass"><canvas id="owl" width="96" height="96"></canvas><div id="say" class="raised"></div>
+  <div id="hint">A start/pause · hold A dark · B notes tab · hold B reset · hold A+B exit</div></footer>
+<script>
+const $ = id => document.getElementById(id);
+let INK, DOT;
+function colors() { const C = getComputedStyle(document.documentElement); INK = C.getPropertyValue('--ink').trim(); DOT = C.getPropertyValue('--dot').trim(); }
+colors();
+// 5x7 dot-matrix digits, '1' = dot on
+const F = { '0':'01110100011001110101110011000101110', '1':'00100011000010000100001000010001110',
+ '2':'01110100010000100010001000100011111', '3':'11111000100010000010000011000101110',
+ '4':'00010001100101010010111110001000010', '5':'11111100001111000001000011000101110',
+ '6':'00110010001000011110100011000101110', '7':'11111000010001000100010000100001000',
+ '8':'01110100011000101110100011000101110', '9':'01110100011000101111000010001001100' };
+function dotText(cv, txt, pitch, off, blinkColon) {
+  const g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height); let x = pitch / 2;
+  for (const ch of txt) {
+    const w = ch === ':' ? 1 : 5, bits = ch === ':' ? '0010100' : F[ch];
+    for (let r = 0; r < 7; r++) for (let c = 0; c < w; c++) {
+      const lit = bits[ch === ':' ? r : r * 5 + c] === '1' && !(ch === ':' && blinkColon);
+      if (!lit && off === null) continue;
+      g.beginPath(); g.fillStyle = lit ? INK : off; g.arc(x + c * pitch, pitch / 2 + r * pitch, lit ? pitch * .42 : pitch * .12, 0, 7); g.fill();
+    }
+    x += (w + 1) * pitch;
+  }
+}
+// study cat: low-poly black cat rendered in Blender + halftoned (pc/mascot/cat.py + sheet.py -> /assets/cat_sheet.png):
+// rows = moods, 4 frames each, 96 px cells. Halftone dot halo + ground shadow drawn here. listen/write walk along the footer.
+let ox = 30, dir = 1, frame = 0;
+const SZ = 96, BLUE = '#2424ff', ROW = { idle:0, listen:1, write:2, happy:3, sleep:4, dizzy:5, tired:6, stretch:7, bored:8, study:9, lecture:10, shock:11,
+  think:12, research:13, filing:14, upload:15, wave:16, celebrate:17, nightowl:18, snack:19, yawn:20 };
+const SPR = new Image(); SPR.src = '/assets/cat_sheet.png?rows=21';   // bump when the sheet changes (assets are cached a day)
+let catHalo = null;
+function drawOwl(mood) {
+  const cv = $('owl'), g = cv.getContext('2d'), dark = document.documentElement.classList.contains('dark');
+  g.clearRect(0, 0, cv.width, cv.height);
+  const walk = mood === 'listen' || mood === 'write';
+  if (!catHalo) {                                  // halftone halo: 1 px dots on a 2 px grid inside a lumpy blob, fixed per load
+    catHalo = [];
+    for (let y = 1; y < SZ - 8; y += 2) for (let x = 1; x < SZ; x += 2) {
+      const a = Math.atan2(y - 45, x - 48), r = Math.hypot((x - 48) / 1.1, y - 45), edge = 37 + 3.5 * Math.sin(a * 5 + 1) + 3 * Math.sin(a * 3);
+      if (r < edge && r > edge - 11 && (x * 7 + y * 13) % 5 !== 0) catHalo.push([x, y, Math.sin(a * 4 + .6) > 0]);
+    }
+  }
+  for (const [x, y, blue] of catHalo) { g.fillStyle = blue ? BLUE : INK; g.globalAlpha = .55; g.fillRect(x, y, 1, 1); }
+  g.globalAlpha = 1;
+  g.fillStyle = dark ? 'rgba(236,238,242,.22)' : 'rgba(10,12,16,.22)';                              // shadow
+  g.beginPath(); g.ellipse(48, 91, 15, 2.5, 0, 0, 7); g.fill();
+  if (SPR.complete && SPR.naturalWidth) g.drawImage(SPR, (frame % 4) * SZ, (ROW[mood] ?? 0) * SZ, SZ, SZ, 0, 0, SZ, SZ);
+  cv.classList.toggle('night', dark);              // faint silver outline so the black cat reads on dark glass
+  if (walk) { ox += dir * 3; if (ox < 10 || ox > 500) dir = -dir; }
+  cv.style.left = ox + 'px'; $('say').style.left = (ox + 100) + 'px';
+}
+const SAY = { sleep:'zz… flip toggle 1 to listen', listen:'listening', write:'writing that down…', happy:'notes in!', shock:'!! focus time', idle:'waiting for the PC…',
+  tired:'almost break time…', stretch:'stretch break!', bored:'miss studying with you…', study:'reading along', lecture:'taking it all in',
+  think:'thinking about your notes…', research:'looking up sources…', filing:'filing it in Notion…', upload:'backing up to GitHub…',
+  dizzy:'something went wrong…', wave:'hi!', celebrate:'daily goal hit!', nightowl:'burning the midnight oil', snack:'snack break', yawn:'*yawn*' };
+function sections(txt) {
+  const out = []; let cur = { name:'Notes', lines:[] };
+  for (let l of txt.split('\n')) {
+    const m = l.match(/^#{1,3}\s+(.+)$/) || l.match(/^(Terms|Quiz|Key points|Summary|Sources)\s*:\s*$/i);
+    if (m) { if (cur.lines.some(s => s.trim())) out.push(cur); cur = { name:m[1].slice(0, 11), lines:[] }; continue; }
+    cur.lines.push(l.replace(/^\s*[-*]\s+/, '· ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'));
+  }
+  if (cur.lines.some(s => s.trim())) out.push(cur);
+  return out.length ? out : [{ name:'Notes', lines:['Notes land here every 5 minutes', 'while the PC is sending audio.'] }];
+}
+let S = null, lastNotes = null, lastTab = -1, scrollT = 0;
+const esc = s => s.replace(/[&<>]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;' })[c]);
+function render() {
+  const s = S; if (!s) return;
+  if (document.documentElement.classList.contains('dark') !== s.dark) { document.documentElement.classList.toggle('dark', s.dark); colors(); }
+  const st = $('status');
+  st.textContent = s.conn ? 'LISTENING' : s.on ? 'WAITING FOR PC' : 'OFF';
+  st.className = 'raised' + (s.conn ? ' live' : '');
+  const p = s.pomo, mm = String(Math.floor(p.left / 60)).padStart(2, '0'), ss = String(p.left % 60).padStart(2, '0');
+  dotText($('digits'), mm + ':' + ss, 12, DOT, p.running && Date.now() % 1000 > 500);
+  $('ptab').textContent = { focus:'Focus', break:'Break', long:'Long break' }[p.mode];
+  $('pinfo').textContent = (p.plan ? p.plan.focus + '/' + p.plan.break + ' min' : 'pomodoro') + ' · ' + p.done + ' done';
+  $('fill').style.width = (100 * (1 - p.left / p.len)) + '%';
+  $('pbtn').textContent = p.running ? 'PAUSE' : 'START'; $('pbtn').className = 'btn raised' + (p.running ? ' pressed' : '');
+  $('txl').innerHTML = (s.err ? `<p class="err">error: ${esc(s.err)}</p>` : '') +
+    (s.lines.length ? s.lines.map(l => `<p>${esc(l)}</p>`).join('') : `<p class="lbl">${s.on ? 'waiting for audio…' : 'flip toggle 1 on, then run study_sender on the PC'}</p>`);
+  $('course').textContent = s.course || '';
+  const secs = sections(s.notes), t = s.tab % secs.length;
+  if (s.notes !== lastNotes || t !== lastTab) {
+    lastNotes = s.notes; lastTab = t; scrollT = Date.now();
+    const lo = Math.max(0, Math.min(t - 1, secs.length - 4));          // show up to 4 tabs around the active one
+    $('tabs').innerHTML = secs.slice(lo, lo + 4).map((x, i) => `<span class="${i + lo === t ? 'on' : ''}">${esc(x.name)}</span>`).join('');
+    $('nbody').textContent = secs[t].lines.join('\n').trim(); $('nbody').scrollTop = 0;
+  }
+  const nb = $('nbody');                       // long section: page down every 6 s
+  if (nb.scrollHeight > nb.clientHeight && Date.now() - scrollT > 6000) {
+    scrollT = Date.now(); nb.scrollTop = nb.scrollTop + nb.clientHeight >= nb.scrollHeight ? 0 : nb.scrollTop + nb.clientHeight - 18;
+  }
+  $('tlist').innerHTML = s.today.length ? s.today.map(x => `<li class="${x.done ? 'done' : ''}"><div class="box"></div><span>${esc(x.t)}</span></li>`).join('')
+    : '<li class="lbl">no tasks: set them in Today</li>';
+  $('say').textContent = p.left === p.len && !p.running && s.mood === 'happy' ? (p.mode === 'focus' ? 'back to it!' : 'break time!') : SAY[s.mood];
+}
+let page0 = null;                              // study.html changed on disk (a deploy): reload it
+async function poll() {
+  try { S = await (await fetch('/state')).json(); } catch (e) {}
+  if (S && S.page) { if (page0 === null) page0 = S.page; else if (S.page !== page0) return location.reload(); }
+  setTimeout(poll, 400);
+}
+setInterval(() => {
+  const d = new Date();
+  dotText($('clock'), String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'), 3, null, false);
+  $('date').textContent = d.toLocaleDateString('en-GB', { weekday:'short', day:'2-digit', month:'2-digit' }).replace(',', ' ·');
+  frame++; render(); if (S) drawOwl(S.mood);
+}, 250);
+document.addEventListener('keydown', e => {
+  const k = { ' ':'a', 'Tab':'b', 'r':'r', 'd':'d' }[e.key]; if (k) { e.preventDefault(); fetch('/key/' + k); }
+});
+poll();
+// ---- background: the lake video behind frosted glass. If this machine can't keep up it steps down, measured, not guessed:
+// glass (blur + video) -> flat (no blur, more opaque panels) -> still (poster image only). ?fx=glass|flat|still forces one.
+// Pass = the video reaches the screen at >= 83% of its frame rate (<video data-fps>, default 24), < 10% of its frames dropped,
+// and the page draws at >= 24 fps.
+const FX = ['glass', 'flat', 'still'];
+function setFx(l) {
+  const h = document.documentElement, v = document.getElementById('lake');
+  h.classList.toggle('flat', l !== 'glass'); h.classList.toggle('still', l === 'still');
+  if (l === 'still' && v) { v.pause(); v.removeAttribute('src'); v.load(); }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function fxMeasure(v, ms) {               // { vfps, fps, drop } over ms of visible time
+  while (document.visibilityState !== 'visible') await sleep(500);
+  const q0 = v.getVideoPlaybackQuality(); let vf = 0, n = 0, on = true; const t0 = performance.now();
+  const vcb = () => { vf++; if (on) v.requestVideoFrameCallback(vcb); };
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(vcb);
+  await new Promise(r => { const f = () => { n++; performance.now() - t0 < ms ? requestAnimationFrame(f) : r(); }; requestAnimationFrame(f); });
+  on = false; const t = (performance.now() - t0) / 1000, q1 = v.getVideoPlaybackQuality();
+  const shown = q1.totalVideoFrames - q0.totalVideoFrames, drop = (q1.droppedVideoFrames - q0.droppedVideoFrames) / Math.max(1, shown);
+  return { vfps: (v.requestVideoFrameCallback ? vf : shown - (q1.droppedVideoFrames - q0.droppedVideoFrames)) / t, fps: n / t, drop };
+}
+async function fxProbe() {
+  const v = document.getElementById('lake'), forced = new URLSearchParams(location.search).get('fx');
+  const report = (l, m) => fetch('/fx/' + l + (m ? '/' + Math.round(m.vfps) + 'v' + Math.round(m.fps) + 'f' + Math.round(m.drop * 100) + 'd' : '')).catch(() => {});
+  if (FX.includes(forced)) { setFx(forced); return report(forced); }
+  try { await v.play(); } catch (e) { setFx('still'); return report('still'); }
+  let m;
+  for (const l of ['glass', 'flat']) {
+    setFx(l); await sleep(2500);                // let decoding and the first paints settle
+    m = await fxMeasure(v, 4000);
+    if (m.vfps >= .83 * (+v.dataset.fps || 24) && m.drop < .1 && m.fps >= 24) return report(l, m);
+  }
+  setFx('still'); report('still', m);
+}
+fxProbe();
+</script></body></html>

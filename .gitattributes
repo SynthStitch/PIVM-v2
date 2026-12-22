@@ -1,0 +1,8 @@
+pi/** text eol=lf
+pi/**/*.png binary
+pi/**/*.jpg binary
+pi/**/*.jpeg binary
+pi/**/*.mp4 binary
+pi/**/*.woff2 binary
+pi/**/*.ico binary
+pi/**/*.bin binary

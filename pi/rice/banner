@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Rice fetch tile: the Hermes Skynet banner art (make_banner.py -> skynet-fetch.png) in a window titled rice-fetch,
+so the openbox rule from rice.sh places it (408x238 at 6,28, undecorated)."""
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk
+
+w = Gtk.Window(title='rice-fetch')
+w.add(Gtk.Image.new_from_file('/usr/local/share/pivm/skynet-fetch.png'))
+w.connect('destroy', Gtk.main_quit); w.show_all(); Gtk.main()

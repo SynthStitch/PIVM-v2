@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""PIVM sigil as shimmering green ASCII glyphs floating OVER the rice tiles: borderless, always on top,
+click-through (empty input shape), transparent background (needs picom). sigil [x y colour]
+ponytail: cached glyph surface, ~5 fps, only changed cells redrawn."""
+import random, sys, gi
+gi.require_version('Gtk', '3.0'); gi.require_version('Gdk', '3.0')
+from gi.repository import Gtk, GLib
+import cairo
+
+x0, y0 = (int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) > 2 else (40, 70)
+col = sys.argv[3] if len(sys.argv) > 3 else 'ff2a1a'
+RGB = [int(col[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+GRID = [l.rstrip('\n') for l in open('/usr/local/share/pivm/sigil.txt')]
+SETS = ['', '.,', ':-', '^~!', '7?|', 'YJL', 'S5Z', 'GPB', 'B0#', '#@']   # same as sigil-ascii
+COLS, ROWS, CW, CH = 72, 36, 5, 9                     # 360 x 324 px overlay
+cells = [[int(GRID[int(r * len(GRID) / ROWS)][int(c * len(GRID[0]) / COLS)]) for c in range(COLS)] for r in range(ROWS)]
+pick = [[random.choice(SETS[d]) if d else '' for d in row] for row in cells]
+
+w = Gtk.Window(title='pivm-sigil')
+w.set_decorated(False); w.set_keep_above(True); w.set_skip_taskbar_hint(True); w.set_skip_pager_hint(True)
+w.set_accept_focus(False); w.set_app_paintable(True); w.set_visual(w.get_screen().get_rgba_visual())
+w.set_default_size(COLS * CW, ROWS * CH); w.move(x0, y0)
+
+surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, COLS * CW, ROWS * CH)   # glyphs live here; frames only touch changed cells
+sc = cairo.Context(surf)
+sc.select_font_face('DejaVu Sans Mono', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD); sc.set_font_size(8)
+
+def cell(r, c):
+    sc.set_operator(cairo.OPERATOR_CLEAR); sc.rectangle(c * CW, r * CH, CW, CH); sc.fill()
+    d = cells[r][c]
+    if not d: return
+    k = 0.3 + 0.7 * d / 9                                  # denser = brighter
+    sc.set_operator(cairo.OPERATOR_OVER); sc.set_source_rgba(RGB[0] * k, RGB[1] * k, RGB[2] * k, 0.55 + 0.45 * d / 9)
+    sc.move_to(c * CW, r * CH + CH - 1); sc.show_text(pick[r][c])
+
+for r in range(ROWS):
+    for c in range(COLS): cell(r, c)
+
+def draw(_, cr):
+    cr.set_operator(cairo.OPERATOR_SOURCE); cr.set_source_surface(surf, 0, 0); cr.paint()
+
+def shimmer():
+    for _ in range(COLS * ROWS // 40):                     # re-roll ~2.5% of glyphs per frame
+        r, c = random.randrange(ROWS), random.randrange(COLS); d = cells[r][c]
+        if d: pick[r][c] = random.choice(SETS[d]); cell(r, c)
+    w.queue_draw(); return True
+
+w.connect('draw', draw); w.connect('destroy', Gtk.main_quit)
+w.show_all()
+w.input_shape_combine_region(cairo.Region())          # clicks go straight through to the terminals
+GLib.timeout_add(200, shimmer)
+Gtk.main()

@@ -1,0 +1,45 @@
+# PIVM openbox theme (skynet red night): dark title bars, parchment text, ochre accents
+border.width: 1
+padding.width: 4
+padding.height: 3
+window.handle.width: 0
+window.client.padding.width: 0
+border.color: #5a1414
+window.active.border.color: #e01818
+window.inactive.border.color: #3a0c0c
+window.active.title.bg: Flat Solid
+window.active.title.bg.color: #140404
+window.inactive.title.bg: Flat Solid
+window.inactive.title.bg.color: #0a0202
+window.active.label.bg: Parentrelative
+window.active.label.text.color: #e0d0d0
+window.active.label.text.font: shadow=n
+window.inactive.label.bg: Parentrelative
+window.inactive.label.text.color: #7a2020
+window.label.text.justify: left
+window.active.button.unpressed.bg: Parentrelative
+window.active.button.unpressed.image.color: #e0d0d0
+window.active.button.hover.bg: Flat Solid
+window.active.button.hover.bg.color: #e01818
+window.active.button.hover.image.color: #0a0202
+window.active.button.pressed.bg: Flat Solid
+window.active.button.pressed.bg.color: #ff4a3a
+window.active.button.pressed.image.color: #0a0202
+window.inactive.button.unpressed.bg: Parentrelative
+window.inactive.button.unpressed.image.color: #7a2020
+menu.border.color: #e01818
+menu.title.bg: Flat Solid
+menu.title.bg.color: #e01818
+menu.title.text.color: #0a0202
+menu.items.bg: Flat Solid
+menu.items.bg.color: #0a0202
+menu.items.text.color: #e0d0d0
+menu.items.disabled.text.color: #5a1414
+menu.items.active.bg: Flat Solid
+menu.items.active.bg.color: #e01818
+menu.items.active.text.color: #0a0202
+menu.separator.color: #5a1414
+osd.border.color: #e01818
+osd.bg: Flat Solid
+osd.bg.color: #0a0202
+osd.label.text.color: #e0d0d0

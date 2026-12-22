@@ -1,0 +1,10 @@
+[Unit]
+Description=PIVM encoder -> volume
+After=sound.target
+
+[Service]
+ExecStart=/usr/local/bin/volume-knob
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

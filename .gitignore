@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+/batch1/
+/renders/explode/
+/pc/build/
+/pc/dist/
+/.venv/
